@@ -1,0 +1,4 @@
+- insert:
+    - id: connector-suite-dsh
+      name: '@local/connector-suite-dsh'
+      config: {}

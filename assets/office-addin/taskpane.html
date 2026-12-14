@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Connector Suite DSH</title>
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <style>
+      body{font:14px system-ui,sans-serif;color:#253047;margin:0;padding:20px;background:#f5f7fb}
+      h1{font-size:20px;margin:0 0 8px}
+      p{line-height:1.5}
+      section{background:#fff;border:1px solid #dce3ef;border-radius:10px;padding:16px;margin:16px 0}
+      dt{color:#61718b;margin-top:10px}
+      dd{margin:4px 0;overflow-wrap:anywhere}
+      button{background:#325fcb;color:#fff;border:0;border-radius:6px;padding:8px 15px;cursor:pointer}
+    </style>
+  </head>
+  <body>
+    <h1>Connector Suite DSH</h1>
+    <p id="status" role="status">连接状态：等待 Office 初始化</p>
+    <section>
+      <dl>
+        <dt>宿主程序</dt><dd id="host">-</dd>
+        <dt>当前文档</dt><dd id="document">等待文档注册</dd>
+        <dt>文档会话</dt><dd id="session">未注册</dd>
+      </dl>
+    </section>
+    <button id="refresh" type="button">刷新连接状态</button>
+    <p>请在 DSH 对话中绑定当前打开的文档；本面板不提供任何连接设置。</p>
+    <script src="./taskpane.js?v=20261212-office-identity.2"></script>
+  </body>
+</html>

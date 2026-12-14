@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Connector Suite DSH</title>
+  <style>
+    body{font:14px system-ui,sans-serif;color:#253047;margin:0;padding:20px;background:#f5f7fb}
+    h1{font-size:20px;margin:0 0 8px} p{line-height:1.5}
+    section{background:white;border:1px solid #dce3ef;border-radius:10px;padding:16px;margin:16px 0}
+    dt{color:#61718b;margin-top:10px} dd{margin:4px 0;overflow-wrap:anywhere}
+    button{background:#325fcb;color:white;border:0;border-radius:6px;padding:8px 15px;cursor:pointer}
+  </style>
+</head>
+<body>
+  <h1 id="pageTitle">Connector Suite DSH</h1>
+  <!-- 版本号不写死：启动时向插件的 /api/update/check 取 package.json 的 version，
+       否则每次更新插件都要记得回来改这一行，忘了就会一直显示旧版本。 -->
+  <p id="pluginVersion">DSH 插件版本 读取中…</p>
+  <p id="status" role="status">连接状态：检查中</p>
+  <section><dl><dt>当前文档</dt><dd id="document">等待文档注册</dd><dt>文档会话</dt><dd id="session">未注册</dd></dl></section>
+  <button id="refresh" type="button">刷新连接状态</button>
+  <p>请在 DSH 对话中绑定当前打开的文档。</p>
+  <script src="./connectorSuiteUi.js?v=20261211-dsh.3"></script>
+  <script src="./main.js?v=20261211-dsh.3"></script>
+  <script>
+    (function () {
+      const status = document.getElementById('status');
+      const doc = document.getElementById('document');
+      const session = document.getElementById('session');
+      const version = document.getElementById('pluginVersion');
+      // 版本号单独取：这条请求不带访问标识，失败也不该影响下面的连接状态显示。
+      async function loadVersion() {
+        // 页面没这个元素就跳过：本段脚本会被单独抽出来在精简环境里运行，
+        // 缺元素不该让整个连接状态检查抛错。
+        if (!version) return;
+        try {
+          const origin = resolveWpsConnectorBridgeUrl();
+          const response = await fetch(origin + '/api/update/check', {cache:'no-store'});
+          const data = await response.json();
+          const value = data && data.current && data.current.version;
+          version.textContent = value ? 'DSH 插件版本 v' + value : 'DSH 插件版本 未知';
+        } catch (error) {
+          version.textContent = 'DSH 插件版本 读取失败';
+        }
+      }
+      async function refresh() {
+        try {
+          // The runtime validates this same page origin before using it.
+          const origin = resolveWpsConnectorBridgeUrl();
+          await wpsConnectorVerifyBridge();
+          const response = await fetch(origin + '/api/handshake', {cache:'no-store'});
+          const data = await response.json();
+          if (!response.ok || !data.token) throw new Error('握手失败');
+          const params = new URLSearchParams(location.search);
+          let id = params.get('session') || window.wpsConnectorSessionInfo?.sessionId || '';
+          // The task pane URL is built in the Ribbon script, whose view of the
+          // document can be unnamed (no Name or FullName) even though the
+          // document is registered by the background runtime page. Resolve the
+          // session by the document key the server already holds instead of
+          // reporting "unregistered" for an open document.
+          let query = '?sessionId=' + encodeURIComponent(id);
+          if (!id && params.get('doc')) query = '?documentKey=' + encodeURIComponent(params.get('doc')) + (params.get('host') ? '&host=' + encodeURIComponent(params.get('host')) : '');
+          if (!id && !params.get('doc')) query = '?onlyOnline=true';
+          await wpsConnectorVerifyBridge();
+          const result = await fetch(origin + '/api/sessions' + query, {cache:'no-store',headers:{'x-connector-token':data.token}});
+          const json = await result.json();
+          if (!result.ok || !json.ok) throw new Error('无法读取会话');
+          const item = id ? (json.sessions || []).find(s => s.sessionId === id) : (json.sessions || [])[0];
+          status.textContent = 'DSH 服务已连接';
+          doc.textContent = item?.documentName || '等待文档注册';
+          session.textContent = item?.sessionId || '未注册';
+        } catch (error) {
+          status.textContent = 'DSH 服务不可用：' + (error.message || String(error));
+          doc.textContent = '无法读取'; session.textContent = '无法读取';
+        }
+      }
+      document.getElementById('refresh').addEventListener('click', refresh);
+      window.addEventListener('wpsConnectorStateChanged', refresh);
+      loadVersion();
+      refresh();
+    }());
+  </script>
+</body>
+</html>

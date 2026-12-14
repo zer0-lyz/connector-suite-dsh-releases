@@ -1,0 +1,80 @@
+{
+  "name": "@local/connector-suite-dsh",
+  "version": "0.2.4",
+  "type": "module",
+  "description": "在 DeepSeek Harness 里读写你打开的 Office 和 WPS 表格与文档。装上插件即可使用，不需要独立后台程序。",
+  "scripts": {
+    "test": "node --test"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./assets/icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "skillRegistration.js",
+    "codexCatalog.js",
+    "deepseekCatalog.js",
+    "routes.js",
+    "paneRoutes.js",
+    "client.js",
+    "legacyBridge.js",
+    "addinStatic.js",
+    "bindTools.js",
+    "documentTools.js",
+    "sessionStore.js",
+    "bindingStore.js",
+    "toolRunner.js",
+    "clipboard.js",
+    "setup.js",
+    "setupTool.js",
+    "xmlValidate.js",
+    "scripts/windows/connector-suite-cert.ps1",
+    "statusTool.js",
+    "assets/icon.svg",
+    "assets/office/manifest.xml",
+    "assets/shared/",
+    "assets/wps-addin/",
+    "assets/office-addin/",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "skills/**"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    },
+    "engines": {
+      "dsh": ">=0.2.0"
+    }
+  },
+  "author": "zer0y",
+  "icon": "assets/icon.svg",
+  "main": "index.js",
+  "keywords": [
+    "office",
+    "wps",
+    "excel",
+    "word",
+    "spreadsheet",
+    "document",
+    "connector"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}
