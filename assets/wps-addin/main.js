@@ -7,7 +7,7 @@ function resolveWpsConnectorBridgeUrl() {
   }
   return origin;
 }
-const WPS_CONNECTOR_CLIENT_VERSION = "0.2.4";
+const WPS_CONNECTOR_CLIENT_VERSION = "0.2.6";
 const WPS_CONNECTOR_CLIENT_BUILD = "2026.12.10-dsh.1";
 const WPS_CONNECTOR_SELECTION_PREVIEW_CELL_LIMIT = 256;
 const WPS_CONNECTOR_ET_DISPLAY_TEXT_CELL_LIMIT = 256;

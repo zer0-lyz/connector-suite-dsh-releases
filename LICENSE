@@ -1,21 +1,31 @@
-MIT License
+# Connector Suite DSH 授权条款
 
-Copyright (c) 2026 zer0y
+版权所有 © 2026 zer0y。商业授权联系：https://github.com/zer0-lyz 。
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+本条款适用于本仓库自 v0.2.6 起发布的、许可方有权依据本条款许可的受许可材料，除非相应版本另有许可声明。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+## 个人非商业许可
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+在许可方有权许可的范围内，许可方允许自然人免费为其本人非商业学习和个人使用目的使用、复制、修改和非商业分发本版本的受许可材料；分发时须保留适用的版权和许可声明。
+
+个人作为员工、承包人或其他人员，为企业、其他组织的业务或利益使用，或为客户提供服务时使用，不属于本条个人非商业使用，即使未直接收费或使用个人设备也是如此。
+
+## 需要事先取得商业授权的用途
+
+下列对本版本受许可材料的使用，须事先获得许可方明确的书面商业授权：
+
+1. 企业或其他组织的内部使用；
+2. 为客户提供服务时使用，包括有偿或无偿服务；
+3. 商业分发，包括收费分发或作为商业产品、服务的一部分分发。
+
+商业授权范围、期限、费用及其他条件由双方另行书面约定。
+
+## 历史许可及第三方权利
+
+本条款仅适用于许可方有权依据本条款许可的材料，不改变第三方材料各自适用的许可，也不授予许可方无权授予的权利。
+
+本条款不撤销、替换或限制任何人先前依据 MIT 或其他有效许可获得的权利。先前按 MIT 授权的版本（v0.2.5 及更早版本）仍可依其适用的 MIT 许可使用、修改和再分发；相关历史 MIT 声明见 LICENSE-MIT-LEGACY。将先前已按 MIT 授权的材料包含在本版本中不使既有 MIT 权利消失。第三方材料（包括运行时从微软加载的 Office.js 等）仍按各自许可处理。
+
+## 免责声明
+
+在适用法律允许的范围内，本材料按“现状”提供，不附任何明示或默示保证，包括适销性、特定用途适用性及不侵权保证。使用者应自行备份文件并承担使用风险。责任限制以适用法律允许的范围为限。

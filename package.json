@@ -1,7 +1,8 @@
 {
   "name": "@local/connector-suite-dsh",
-  "version": "0.2.4",
+  "version": "0.2.6",
   "type": "module",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "在 DeepSeek Harness 里读写你打开的 Office 和 WPS 表格与文档。装上插件即可使用，不需要独立后台程序。",
   "scripts": {
     "test": "node --test"
@@ -41,6 +42,7 @@
     "cordis.patch.yml",
     "README.md",
     "LICENSE",
+    "LICENSE-MIT-LEGACY",
     "skills/**"
   ],
   "dsh": {

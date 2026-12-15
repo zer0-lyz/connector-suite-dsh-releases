@@ -217,15 +217,26 @@ const DSH_ROUTES = [
   ...PANE_ROUTES,
 ];
 
-// 宿主准入：返回的函数给出 401/403/503 表示宿主拒绝该请求，undefined 表示放行。
-// 拿不到判定手段时返回 null，由调用方按 fail-closed 处理。
+// 路由层准入：返回的函数给出 数字状态码 = 拒绝，null/undefined = 放行。
 //
-// - DSH <= 0.2：宿主提供 connection.requestRejection，必须以 connection 为 this 调用。
-// - DSH >= 0.3：Connection 移除了 requestRejection / ConnectionAdmission / admitConnection。
-//   经 connection.fetch.register 登记的精确路由，由 Connection.createSharedFetchHandler
-//   先确认 peer.principal.kind === 'owner' 才交给 route.fetch；外层 webserver 还先做过
-//   isTrustedRequest（Host/Origin）校验。请求能走到这里，说明宿主已经完成准入，
-//   这里不能再按 0.2 的方式重复判定，否则会退化成一律 503。
+// - DSH <= 0.2：宿主提供 connection.requestRejection（源策略判定），必须以
+//   connection 为 this 调用。
+// - DSH >= 0.3：Connection 移除了 requestRejection / ConnectionAdmission /
+//   admitConnection。经 connection.fetch.register 登记的精确路由，由
+//   Connection.createSharedFetchHandler 先确认 peer.principal.kind === 'owner'
+//   才交给 route.fetch；外层 webserver 还先做过 isTrustedRequest（Host/Origin）
+//   校验。请求能走到这里，说明宿主已经完成 源策略 + 凭据验证 + owner 校验，
+//   这里**不能**再调宿主的 connection.admit 重复准入：token 认证会二次触发
+//   设备绑定（deviceHub.bindLogin 可能同步关闭 Peer），并把每次请求的
+//   AbortSignal 登记进登录 Peer 的持有列表，副作用导致"宿主已放行的请求被
+//   插件第二遍拒掉"（面板报 rejected by host）。
+//
+// 所以 0.3+ 只做无副作用、纯头部的源策略围栏（sourceFence），且刻意是宿主
+// 围栏的严格子集：host 头必须存在、拒绝 sec-fetch-site: cross-site、带 origin
+// 时必须是 http(s) 且与 host 同 authority。不检查 loopback / trustedHosts：
+// 那是宿主的部署策略（bind 地址、远程受信主机），插件没有这个配置；严格子集
+// 保证任何被宿主放行的请求都不会被这里误拒，而宿主将来若放宽源策略，这里
+// 仍挡住跨站。登录身份与 owner 校验由宿主完成，插件不重复验证凭据。
 export function resolveHostAdmission(ctx) {
   const connection = ctx?.connection;
   if (!connection) return null;
@@ -234,16 +245,49 @@ export function resolveHostAdmission(ctx) {
   }
   // 0.3+：只有登记在 connection.fetch 上的路由，才是宿主鉴权过的路径。
   if (connection.fetch && typeof connection.fetch.register === 'function') {
-    return () => undefined;
+    return sourceFence;
   }
   return null;
 }
 
-export function hostAuthUnavailableResponse() {
-  return new Response(JSON.stringify({ ok: false, error: { code: 'HOST_AUTH_UNAVAILABLE', message: 'host security check unavailable' } }), {
-    status: 503, headers: { 'content-type': 'application/json; charset=utf-8' },
-  });
+function headerValue(headers, name) {
+  if (headers instanceof Headers) return headers.get(name) ?? undefined;
+  const value = headers?.[name];
+  return typeof value === 'string' ? value : undefined;
 }
+
+function parseAuthority(authority, scheme = 'http:') {
+  try {
+    return new URL(`${scheme}//${authority}`);
+  } catch {
+    return undefined;
+  }
+}
+
+function isSameAuthorityOrigin(origin, host) {
+  let originUrl;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    return false;
+  }
+  const scheme = originUrl.protocol === 'https:' ? 'https:'
+    : originUrl.protocol === 'http:' ? 'http:'
+      : undefined;
+  if (scheme === undefined) return false;
+  const hostUrl = parseAuthority(host, scheme);
+  return hostUrl !== undefined && originUrl.host === hostUrl.host;
+}
+
+export function sourceFence(request) {
+  const host = headerValue(request?.headers, 'host');
+  if (host === undefined) return 403;
+  if (headerValue(request.headers, 'sec-fetch-site') === 'cross-site') return 403;
+  const origin = headerValue(request.headers, 'origin');
+  if (origin === undefined) return null;
+  return isSameAuthorityOrigin(origin, host) ? null : 403;
+}
+
 
 export function apply(ctx, config = {}) {
   const fixedPort = Number(config.fixedPort ?? 40260);
@@ -282,9 +326,9 @@ export function apply(ctx, config = {}) {
           methods,
           requestBody: needsStream ? 'streaming' : 'buffered',
           fetch: async (request) => {
-            // 每个请求都重新取宿主准入检查；拿不到就拒绝，不能退化成"全部放行"。
+            // 源策略围栏（无副作用）；凭据与 owner 校验已由宿主在路由分发前完成。
+            // 见上方 sourceFence 注释：这里不再重复跑宿主完整 admission。
             const admit = resolveHostAdmission(ctx);
-            if (!admit) return hostAuthUnavailableResponse();
             const origin = typeof request.url === 'string' ? new URL(request.url).origin : null;
             state.dshOrigin = origin;
             try {

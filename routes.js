@@ -89,6 +89,16 @@ function tokenMatches(sent) {
 const unauthorized = () => json(401, { ok: false, error: { code: 'UNAUTHORIZED', message: '访问标识缺失或不正确，请先调用 handshake', details: {} } });
 
 /**
+ * 宿主准入的状态码 → 错误码。503 表示宿主的安全检查本身没跑成（不可用或抛错），
+ * 和"你就是没权限"要分开说，否则调用方会去查标识，而问题其实在宿主检查。
+ */
+function hostRejectionCode(status) {
+  if (status === 401) return 'UNAUTHORIZED';
+  if (status === 503) return 'HOST_AUTH_UNAVAILABLE';
+  return 'FORBIDDEN';
+}
+
+/**
  * 取请求里的访问标识。
  * 两种写法等价：x-connector-token 头（WPS 面板）和 authorization: Bearer（Office taskpane）。
  * 两个加载项的代码都是原版写死的，只认其中一种会直接 401，所以这里两个都收。
@@ -246,7 +256,9 @@ function setPaneView(sessionId, view) {
 
 /**
  * 处理一个请求。
- * @param opts.admit  可选。DSH 环境下传入 ctx.connection.requestRejection，沿用 DSH 的安全检查。
+ * @param opts.admit  可选。源策略围栏（index.js sourceFence），已统一成
+ *                    「数字状态码 = 拒绝，null/undefined = 放行」；宿主的凭据/owner
+ *                    校验在路由分发前已完成，这里不重复验证凭据。
  * @param opts.origin 可选。当前 DSH 的访问地址，用于告诉加载项。
  */
 export async function handleConnectorFetch(request, { admit, origin, dshContext } = {}) {
@@ -312,11 +324,16 @@ export async function handleConnectorFetch(request, { admit, origin, dshContext 
     });
   }
 
-  // 宿主自己的安全检查（DSH 环境下会拒绝非本机访问）
+  // 源策略围栏（无副作用；跨站/异源拒绝；凭据校验已由宿主完成）
   if (admit) {
-    const rejection = admit({ method, url: rawPath + url.search, headers: Object.fromEntries(request.headers) });
+    const rejection = admit({
+      method,
+      url: rawPath + url.search,
+      headers: Object.fromEntries(request.headers),
+      signal: request.signal,
+    });
     if (rejection !== undefined && rejection !== null) {
-      return json(rejection, { ok: false, error: { code: rejection === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN', message: 'rejected by host', details: {} } });
+      return json(rejection, { ok: false, error: { code: hostRejectionCode(rejection), message: `rejected by host (${rejection})`, details: {} } });
     }
   }
   if (!tokenMatches(requestToken(request))) return unauthorized();
@@ -816,4 +833,3 @@ export async function listenFixedPortHttps(port, {
 
 // 导出给离线测试用
 export { store as _store, selectSession, savedAgentThread };
-

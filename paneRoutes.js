@@ -1,10 +1,11 @@
 // 侧边栏面板用的接口。
 //
 // 面板跑在 DSH 页面里，和接口同源，所以不需要加载项那套「先握手拿标识」的流程；
-// 安全检查交给 DSH 自己的 requestRejection（本机 + 同源），和插件其它 DSH 路由一致。
+// 安全边界由两层组成：宿主在路由分发前完成源策略 + 凭据验证 + owner 校验；
+// 插件层只做无副作用的源策略围栏（见 index.js sourceFence），不重复跑宿主 admission。
 //
 // 面板列出打开着的文档、把文档绑定到当前对话、解除绑定。对话号由面板随请求提交，
-// 项目归属由 DSH 目录核对；安全边界（本机 + 同源）交给 DSH 自己的 requestRejection。
+// 项目归属由 DSH 目录核对；安全边界（跨站围栏 + 宿主 owner 校验）见 index.js sourceFence。
 import { listDocuments, bindDocument, unbindDocument, listThreadBindings } from './bindTools.js';
 import { readDeepseekCatalog, resolveThreadIdentity } from './deepseekCatalog.js';
 import { inspectSetup, runSetup } from './setup.js';
@@ -17,6 +18,14 @@ const json = (status, body) => new Response(JSON.stringify(body), {
   status,
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
+
+// 宿主准入的状态码 → 错误码。503 表示宿主的安全检查本身没跑成（不可用或抛错），
+// 和"你就是没权限"要分开说，否则用户会去查权限，而问题其实在宿主检查。
+export function hostRejectionCode(status) {
+  if (status === 401) return 'UNAUTHORIZED';
+  if (status === 503) return 'HOST_AUTH_UNAVAILABLE';
+  return 'FORBIDDEN';
+}
 
 const fail = (status, code, message, details = {}) => json(status, {
   ok: false,
@@ -108,7 +117,7 @@ function requireThreadId(body) {
 /**
  * 处理面板请求。
  * @param request 标准 Request
- * @param opts.admit  DSH 的安全检查（ctx.connection.requestRejection）
+ * @param opts.admit  源策略围栏（index.js sourceFence），已统一成「数字状态码 = 拒绝，null/undefined = 放行」
  * @param opts.state  插件运行状态，用来回报固定端口等信息
  * @param opts.config 插件配置：officeBaseUrl / wpsAddinUrl
  * @param opts.setup  覆盖配置读写实现（测试用）：{ inspectSetup, runSetup, loadManifestText }
@@ -123,9 +132,10 @@ export async function handlePaneFetch(request, { admit, state = {}, config = {},
       method,
       url: url.pathname + url.search,
       headers: Object.fromEntries(request.headers),
+      signal: request.signal,
     });
     if (rejection !== undefined && rejection !== null) {
-      return fail(rejection, rejection === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN', 'rejected by host');
+      return fail(rejection, hostRejectionCode(rejection), `rejected by host (${rejection})`);
     }
   }
 

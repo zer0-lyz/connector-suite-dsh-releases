@@ -1,8 +1,18 @@
 # Connector Suite · DSH 插件形态
 
-> **测试发行仓库**：本仓库只包含发行包中的可读源码和资源，不包含私有开发历史。当前提供的是此前公开发行过的 v0.2.4 原始测试包，适用包内 MIT 许可证，不是非商业许可版本。旧版 MIT 已授予的权利不受后续版本许可变更影响。市场重新收录尚待提交和审核。
+> **发行仓库说明**：本仓库只包含发行包中的可读源码和资源，不含私有开发历史（开发仓库保持私有）。当前源码对应 **v0.2.6**，自该版本起适用个人非商业许可（见下方「许可 / License」与 [LICENSE](./LICENSE)）。
 >
-> 下载：[v0.2.4 测试包](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.4)。仅在测试副本中使用；首次配置可能需要手动信任证书和加载项。
+> 下载安装包：[v0.2.6](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.6) · [v0.2.4 历史测试包（MIT）](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.4)。v0.2.5 及更早版本依 MIT 发布，既有权利不受后续版本许可变更影响（历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)）。首次配置可能需要手动信任证书和加载项，请先在测试副本中使用。
+
+## 许可 / License
+
+**个人非商业免费；企业或其他组织的内部使用、为客户提供服务时使用、商业分发须事先取得商业授权。**
+
+- 免费使用范围：自然人为其本人非商业学习和个人使用目的，使用、复制、修改与非商业分发本版本的受许可材料（须保留版权与许可声明）。
+- 个人作为员工、承包人或以其他身份为单位业务或利益使用、或为客户提供服务时使用（无论是否直接收费、是否使用个人设备），不属于个人非商业使用，须事先取得书面商业授权。
+- 商业授权联系：https://github.com/zer0-lyz 。完整条款见 [LICENSE](./LICENSE)。
+- **历史许可不受影响**：v0.2.5 及更早版本依 MIT 许可证发布，已依 MIT 取得的权利继续有效；历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)。v0.2.6 起的新增材料适用上述条款。
+- 第三方材料（包括运行时从微软加载的 Office.js 等）仍按各自许可处理。
 
 在 DeepSeek Harness 进程内提供 Office / WPS 加载项的接口。装上插件后不需要独立后台程序、不需要开机自启任务、不需要额外安装运行环境。
 
