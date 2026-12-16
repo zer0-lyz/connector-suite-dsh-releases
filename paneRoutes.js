@@ -8,7 +8,7 @@
 // 项目归属由 DSH 目录核对；安全边界（跨站围栏 + 宿主 owner 校验）见 index.js sourceFence。
 import { listDocuments, bindDocument, unbindDocument, listThreadBindings } from './bindTools.js';
 import { readDeepseekCatalog, resolveThreadIdentity } from './deepseekCatalog.js';
-import { inspectSetup, runSetup } from './setup.js';
+import { inspectSetup, runSetup, trustRootCert } from './setup.js';
 import { loadManifestText, checkWpsRegistrationTarget, checkOfficeRegistrationTarget } from './setupTool.js';
 // 版本号只有一个来源：routes.js 从 package.json 读出来的 PRODUCT_VERSION。
 // 面板显示的和加载项「检查更新」看到的是同一个值，改版本号不用改两处。
@@ -42,6 +42,8 @@ export const PANE_ROUTES = [
   // 一键配置：检查只读、执行会写本机文件，所以分成两条。
   ['pane/setup/check', ['GET']],
   ['pane/setup/run', ['POST']],
+  // 信任根证书：会写当前用户证书存储，必须由用户核验指纹后明确确认，所以单独一条。
+  ['pane/setup/trust', ['POST']],
   ['pane/wps-setup/check', ['GET']],
   ['pane/wps-setup/run', ['POST']],
 ];
@@ -62,6 +64,10 @@ function summarizeSetup(status) {
       ok: certState === 'ready',
       // untrusted 单独标出来，面板好给"需要管理员权限"的说法
       needsTrust: certState === 'untrusted',
+      // 根证书 SHA-1 指纹：面板原样显示给用户核验，用户确认后原样回传，
+      // 证书脚本再与 certificate-settings.json 里记录的值比对一致才写根存储。
+      // 没有指纹就不给「信任根证书」按钮——无法核验的信任动作不该被一键点掉。
+      rootThumbprint: cert.rootThumbprint ?? null,
     },
     office: { installed: officeInstalled, total: officeTotal, ok: officeInstalled === officeTotal },
     // registered 是「WPS 认不认这条注册」，loaded 是「WPS 这次启动有没有真的把它加载起来」。
@@ -70,12 +76,25 @@ function summarizeSetup(status) {
       registered: Boolean(status.wps.registered),
       ok: Boolean(status.wps.registered),
       loaded: status.wps.loaded || { wps: false, et: false },
+      // 「注册成立」和「这次启动真的加载了」是两件事，面板要能分开说：
+      // 后者不成立时给的是「重启 WPS」这一步，而不是笼统一句「已注册」。
+      needsRestart: Boolean(status.wps.registered) && !(status.wps.loaded?.et && status.wps.loaded?.wps),
     },
   };
 }
 
 async function readJson(request) {
   try { return await request.json(); } catch { return {}; }
+}
+
+/**
+ * 配置写完之后在进程内重试 HTTPS 监听。
+ * 证书物料可能在插件启动之后才生成；不重试的话用户必须重启插件或 DSH 才能让 40261 起来。
+ * state.retryHttps 由 index.js 的 effect 挂上；测试里没有就跳过。
+ */
+async function retryHttpsAfterSetup(state) {
+  if (typeof state?.retryHttps !== 'function') return null;
+  try { return await state.retryHttps(); } catch (error) { return { ok: false, reason: String(error?.message || error) }; }
 }
 
 // bindTools 抛的是带 code 的普通对象，没有 status。面板要给出正确的 HTTP 状态码，
@@ -144,6 +163,7 @@ export async function handlePaneFetch(request, { admit, state = {}, config = {},
     const inspect = setup?.inspectSetup || inspectSetup;
     const run = setup?.runSetup || runSetup;
     const loadManifest = setup?.loadManifestText || loadManifestText;
+    const trust = setup?.trustRootCert || trustRootCert;
 
     if (path === '/pane/status' && method === 'GET') {
       // 端口是插件自己开的，监听结果由 index.js 写在 state 里；这里只读不探测，
@@ -287,7 +307,13 @@ export async function handlePaneFetch(request, { admit, state = {}, config = {},
         manifestText,
         dryRun: body?.dryRun === true,
       });
-      if (body?.dryRun !== true && result.steps?.some((s) => s.step === '证书' && s.changed)) state.httpsRestartRequired = true;
+      if (body?.dryRun !== true) {
+        if (result.steps?.some((s) => s.step === '证书' && s.changed)) state.httpsRestartRequired = true;
+        // 先重试监听，再算 officeTarget：证书刚生成时 40261 能在这一轮就起来，
+        // 面板拿到的就是「已就绪」，而不是一句「请重启」。
+        const retried = await retryHttpsAfterSetup(state);
+        if (retried) result.httpsRetry = retried;
+      }
       if (!target.ok) result.wpsTargetWarning = target;
       state.lastSetupAt = new Date().toISOString();
       state.lastSetupOk = result.ok;
@@ -297,6 +323,29 @@ export async function handlePaneFetch(request, { admit, state = {}, config = {},
       const currentOfficeTarget = checkOfficeRegistrationTarget(state, config.officeBaseUrl);
       if (!currentOfficeTarget.ready) result.officeTargetWarning = currentOfficeTarget;
       return json(200, { ...result, summary: { ...summary, ready: summary.ready && target.ok && currentOfficeTarget.ready === true }, officeTarget: currentOfficeTarget });
+    }
+
+    // 信任根证书：只在用户核验过面板上显示的 SHA-1 指纹并明确点击之后调用。
+    // 指纹由前端原样回传，证书脚本与 certificate-settings.json 记录值比对一致才写 CurrentUser\Root。
+    if (path === '/pane/setup/trust' && method === 'POST') {
+      const body = await readJson(request);
+      // 路由不替调用方补指纹：没有用户核验过的那个值就不该动根存储。
+      // 形状校验放在这里，真正的「与记录值比对」在证书脚本里。
+      const thumbprint = String(body?.thumbprint || '').trim().replace(/[\s:-]/g, '');
+      if (!/^[0-9a-fA-F]{40}$/.test(thumbprint)) {
+        return fail(400, 'TRUST_THUMBPRINT_REQUIRED', '缺少有效的根证书 SHA-1 指纹（应为 40 位十六进制），已拒绝写入根存储。');
+      }
+      const result = await trust({ thumbprint });
+      state.lastTrustAt = new Date().toISOString();
+      state.lastTrustOk = result.ok === true;
+      // 信任之后证书链才完整，监听可能从「证书缺失/不受信任」变成可启动，这里重试一次。
+      const retried = result.ok === true ? await retryHttpsAfterSetup(state) : null;
+      if (retried) result.httpsRetry = retried;
+      const status = await inspect({ wpsAddinUrl: config.wpsAddinUrl, officeBaseUrl: config.officeBaseUrl, manifestText: await loadManifest().catch(() => null) });
+      const summary = summarizeSetup(status);
+      const wpsTarget = checkWpsRegistrationTarget(state, config.wpsAddinUrl);
+      const officeTarget = checkOfficeRegistrationTarget(state, config.officeBaseUrl);
+      return json(200, { ...result, summary: { ...summary, ready: summary.ready && wpsTarget.ok && officeTarget.ready === true }, wpsTarget, officeTarget });
     }
 
     return fail(404, 'NOT_FOUND', `面板接口不存在：${method} ${path}`);

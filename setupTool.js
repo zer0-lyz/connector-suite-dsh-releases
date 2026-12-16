@@ -121,7 +121,14 @@ export function registerSetupTools(ctx, state, config = {}) {
         manifestText,
         dryRun: args.dryRun === true,
       });
-      if (args.dryRun !== true && result.steps?.some((s) => s.step === '证书' && s.changed)) state.httpsRestartRequired = true;
+      if (args.dryRun !== true) {
+        if (result.steps?.some((s) => s.step === '证书' && s.changed)) state.httpsRestartRequired = true;
+        // 证书物料可能在插件启动之后才生成。不在进程内重试的话，用户必须重启插件或 DSH 才能让 40261 起来。
+        // state.retryHttps 由 index.js 的 effect 挂上；拿不到（老宿主、测试）就退回原来的"需要重启"说法。
+        if (typeof state.retryHttps === 'function') {
+          try { result.httpsRetry = await state.retryHttps(); } catch (error) { result.httpsRetry = { ok: false, reason: String(error?.message || error) }; }
+        }
+      }
       if (!target.ok) result.wpsTargetWarning = target;
       if (!officeTarget.ok || officeTarget.needsRestart || state.httpsRestartRequired) result.officeTargetWarning = checkOfficeRegistrationTarget(state, config.officeBaseUrl);
       if (args.dryRun !== true) {

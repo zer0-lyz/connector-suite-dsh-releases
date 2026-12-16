@@ -109,11 +109,27 @@ window.__ModuleLoader__.load({
     // ---------- 后端调用 ----------
     // 面板操作只走 DSH 同源路由，禁止将带对话身份的操作回退重放到加载项端口。
 
-    async function fetchOnce(base, path, init) {
+    // 一键配置/信任根证书是「执行完了但有步骤没成」：这不是接口错误。
+    // 结果里的 steps / manual / httpsRetry 正是用户要看的具体原因和下一步命令，
+    // 当成错误丢掉就只剩一句「配置失败：接口返回 200」，等于没告诉用户该敲什么。
+    // 判据收紧到只认执行结果：fail() 一律带 error，所以有 error 的一律仍按接口错误处理；
+    // 另外必须带 steps（runSetup）或 reason（trustRootCert），空壳 ok:false 不放行。
+    function isExecutionResult(payload) {
+      return Boolean(payload)
+        && payload.ok === false
+        && !payload.error
+        && (Array.isArray(payload.steps) || typeof payload.reason === 'string');
+    }
+
+    // 只有这三条 setup 调用点允许「业务失败结果」原样返回，其余调用点保持严格。
+    const EXECUTION_RESULT = { allowExecutionResult: true };
+
+    async function fetchOnce(base, path, init, options) {
       const response = await fetch(base + PREFIX + path, init);
       let payload = null;
       try { payload = await response.json(); } catch { payload = null; }
-      if (!response.ok || !payload || payload.ok === false) {
+      const allowExecutionResult = Boolean(options && options.allowExecutionResult);
+      if (!response.ok || !payload || (payload.ok === false && !(allowExecutionResult && isExecutionResult(payload)))) {
         const err = payload && payload.error;
         const error = new Error((err && err.message) || `接口返回 ${response.status}`);
         // 接口答了话（哪怕是拒绝），说明这条通道是通的，不要再退到备用通道。
@@ -123,11 +139,11 @@ window.__ModuleLoader__.load({
       return payload;
     }
 
-    async function callPane(path, body) {
+    async function callPane(path, body, options) {
       const init = { method: body === undefined ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json' } };
       if (body !== undefined) init.body = JSON.stringify(body);
       try {
-        return await fetchOnce('', path, init);
+        return await fetchOnce('', path, init, options);
       } catch (error) {
         // 接口已经应答（哪怕是业务拒绝）就原样透出服务端的话；只有网络层失败才说连不上。
         if (error && error.answered) throw error;
@@ -159,7 +175,9 @@ window.__ModuleLoader__.load({
       if (!item) return '尚未取得状态';
       if (key === 'certificate') {
         if (item.ok) return '已生成并被系统信任';
-        if (item.needsTrust) return '证书在，但系统还没信任（需要管理员权限）';
+        // 信任根证书只写当前用户存储，不需要管理员权限；写成"需要管理员权限"会让人去要权限，
+        // 而真正的动作是在下面核验指纹后点一次确认。
+        if (item.needsTrust) return '证书在，但系统还没信任（在下方核验指纹后可一键信任）';
         if (item.state === 'missing') return '还没有证书';
         return item.reason || '证书不可用';
       }
@@ -172,11 +190,23 @@ window.__ModuleLoader__.load({
       // 加载项改了注册表没重启 WPS 时会卡在这一步，不能笼统报「已注册」让人以为能用。
       const loaded = item.loaded || {};
       const missing = [!loaded.et && '表格', !loaded.wps && '文字'].filter(Boolean);
-      return missing.length ? `已注册，但${missing.join('和')}组件这次没加载` : '已注册，表格和文字组件均已加载';
+      if (!missing.length) return '已注册，表格和文字组件均已加载';
+      // 说清是哪两个进程没加载，否则用户不知道该重启什么。
+      const procs = [!loaded.et && 'et.exe', !loaded.wps && 'wps.exe'].filter(Boolean).join(' / ');
+      return `已注册，但${missing.join('和')}组件这次没加载：请完全退出 WPS（确认任务管理器里没有 ${procs}）后重新打开，再点刷新`;
+    }
+
+    /** 指纹按 4 位一组展示，方便肉眼比对；提交给后端的仍是原样 40 位串。 */
+    function formatThumbprint(value) {
+      const raw = String(value || '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+      return raw.replace(/(.{4})(?=.)/g, '$1 ');
     }
 
     function SetupCard(props) {
-      const { setup, busy, onPreview, onRun, preview, running, runResult, error, open, onToggle } = props;
+      const {
+        setup, busy, onPreview, onRun, preview, running, runResult, error, open, onToggle,
+        trustConfirm, trustResult, onTrustAsk, onTrustCancel, onTrustRun,
+      } = props;
       const items = setup ? SETUP_ITEMS.map((def) => ({
         ...def,
         item: setup[def.key],
@@ -221,6 +251,34 @@ window.__ModuleLoader__.load({
           setup?.wpsTarget && !setup.wpsTarget.ok && h('div', { style: { ...S.hint, marginTop: 4 } }, setup.wpsTarget.message),
           error && h('div', { style: { ...S.hint, color: BAD, marginTop: 4 } }, error),
 
+          // 证书在但系统不认：把指纹摆出来让用户核验，核验之后由用户明确点确认才写根存储。
+          // 拿不到指纹就不给按钮——无法核验的信任动作不该被一键点掉。
+          setup?.certificate?.needsTrust && !setup.certificate.ok && h('div', { style: { ...S.warnBox, marginTop: 6 } },
+            h('div', { style: { fontWeight: 600, marginBottom: 2 } }, '根证书还没被系统信任'),
+            setup.certificate.rootThumbprint
+              ? h('div', null,
+                  h('div', { style: S.hint },
+                    '这是本插件生成的自签根证书，只在本机有效。请打开「证书管理器 → 受信任的根证书颁发机构 → 证书」，找到同一张证书，核对它的 SHA-1 指纹与下面完全一致；一致后再写入当前用户根存储（不需要管理员权限）。'),
+                  h('div', { style: { ...S.pre, marginTop: 4, userSelect: 'all', fontVariantNumeric: 'tabular-nums' } },
+                    formatThumbprint(setup.certificate.rootThumbprint)),
+                  !trustConfirm
+                    ? h('div', { style: { marginTop: 6 } },
+                        h('button', { style: S.btn, onClick: onTrustAsk, disabled: busy || running }, '我已核验指纹'))
+                    : h('div', { style: { marginTop: 6 } },
+                        h('div', { style: { ...S.hint, color: BAD } },
+                          '确认把上面这个指纹的根证书写入「当前用户 → 受信任的根证书颁发机构」？'),
+                        h('div', { style: { display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' } },
+                          h('button', { style: S.btnPrimary, onClick: onTrustRun, disabled: busy || running }, running ? '写入中…' : '确认信任'),
+                          h('button', { style: S.btnGhost, onClick: onTrustCancel, disabled: busy || running }, '取消'))))
+              : h('div', { style: S.hint },
+                  '没拿到根证书指纹，无法在面板里核验，所以不给一键信任按钮。' + (setup.certificate.reason ? '原因：' + setup.certificate.reason + '。' : '') + '请按「执行结果」里的手工步骤处理。'),
+            trustResult && h('div', { style: { ...S.hint, marginTop: 4, color: trustResult.ok ? OK : BAD } },
+              trustResult.ok
+                ? (trustResult.alreadyTrusted ? '这张根证书此前已经在根存储里，无需重复写入。' : '已写入当前用户根存储。')
+                : '没写成：' + (trustResult.reason || '未知原因')),
+            trustResult && Array.isArray(trustResult.manual) && trustResult.manual.length > 0 && h('ul', { style: S.manualList },
+              trustResult.manual.map((m, i) => h('li', { key: 't' + i }, m)))),
+
           // 已全部到位：只留一个重新检查的入口，不摆按钮让人以为还有事要做。
           setup && setup.ready && !runResult && h('div', { style: { marginTop: 6 } },
             h('span', { style: S.badge }, '配置检查通过，宿主连接尚需验证')),
@@ -249,6 +307,13 @@ window.__ModuleLoader__.load({
               h('div', { style: S.sectionLabel }, '还需要你手工做'),
               h('ul', { style: S.manualList },
                 runResult.manual.map((m, i) => h('li', { key: 'm' + i }, m)))),
+            // 失败不能只给一个红点：把监听重试和注册目标的原话摆出来，用户才知道下一步敲什么。
+            runResult.httpsRetry && runResult.httpsRetry.ok === false && h('div', { style: { ...S.hint, color: BAD, marginTop: 4 } },
+              'HTTPS 监听在进程内重试没成功：' + (runResult.httpsRetry.reason || '未知原因') + '。请重启插件或 DSH 后再点刷新。'),
+            runResult.officeTargetWarning && runResult.officeTargetWarning.ready === false && h('div', { style: { ...S.hint, marginTop: 4 } },
+              runResult.officeTargetWarning.message || 'Office HTTPS 监听还没就绪。'),
+            runResult.wpsTargetWarning && runResult.wpsTargetWarning.ok === false && h('div', { style: { ...S.hint, marginTop: 4 } },
+              runResult.wpsTargetWarning.message),
             runResult.summary && runResult.summary.ready
               ? h('div', { style: { marginTop: 6 } }, h('span', { style: S.badge }, '配置检查通过，宿主连接尚需验证'))
               : h('div', { style: { ...S.hint, marginTop: 6 } }, '配置还没全部到位，按上面的提示处理后再点刷新。'))));
@@ -275,6 +340,10 @@ window.__ModuleLoader__.load({
       const [runResult, setRunResult] = useState(null);
       const [setupBusy, setSetupBusy] = useState(false);
       const [setupError, setSetupError] = useState('');
+      // 信任根证书：两步——先让用户核验指纹，再由用户明确确认。中间态只存「用户已点核验」这个意图，
+      // 指纹本身不复制一份（避免面板上显示的和回传的变成两份），回传时从 setup 里原样取。
+      const [trustConfirm, setTrustConfirm] = useState(false);
+      const [trustResult, setTrustResult] = useState(null);
       // null = 还没人点过，跟着「有没有事要做」走；点过之后固定成用户的选择，
       // 否则每次 refresh 都会把用户刚展开的详情又折回去。
       const [setupOpen, setSetupOpen] = useState(null);
@@ -324,6 +393,8 @@ window.__ModuleLoader__.load({
           // 配置检查和上面两项互不依赖，单独失败不该让文档列表也显示不出来。
           try {
             setSetup(await callPane('/pane/setup/check'));
+            // 状态重取之后，证书可能已经就绪了；留着旧的确认态会让用户对着已解决的提示再点一次。
+            setTrustConfirm(false);
           } catch (err) {
             setSetup(null);
             setSetupError(String(err && err.message || err));
@@ -408,7 +479,7 @@ window.__ModuleLoader__.load({
         setSetupBusy(true);
         setSetupError('');
         try {
-          const result = await callPane('/pane/setup/run', { dryRun: true });
+          const result = await callPane('/pane/setup/run', { dryRun: true }, EXECUTION_RESULT);
           setPreview(result);
         } catch (err) {
           setSetupError('预览失败：' + String(err && err.message || err));
@@ -421,13 +492,43 @@ window.__ModuleLoader__.load({
         setSetupBusy(true);
         setSetupError('');
         try {
-          const result = await callPane('/pane/setup/run', {});
+          // 有步骤没成时结果里带着失败原因和手工命令，必须原样落到界面上，不能当接口错误吞掉。
+          const result = await callPane('/pane/setup/run', {}, EXECUTION_RESULT);
           setRunResult(result);
           setPreview(null);
+          // 重新配过之后证书状态可能变了，旧的信任确认态不能再留着让人对着过期指纹点确认。
+          setTrustConfirm(false);
+          setTrustResult(null);
           if (result.summary) setSetup(result.summary);
           toast2(result.ok ? '配置已执行' : '配置有步骤没成功', result.ok ? 'ok' : 'danger');
         } catch (err) {
           setSetupError('配置失败：' + String(err && err.message || err));
+        }
+        setSetupBusy(false);
+      };
+
+      // 信任根证书。指纹从当前状态里原样取，不在这里再拼一次：
+      // 面板上给用户看的和提交给后端的必须是同一个值，中间多一层处理就可能对不上。
+      const trustRootCertNow = async () => {
+        const thumbprint = setup?.certificate?.rootThumbprint;
+        if (!thumbprint) {
+          setSetupError('没拿到根证书指纹，无法执行信任动作。请按「执行结果」里的手工步骤处理。');
+          setTrustConfirm(false);
+          return;
+        }
+        setSetupBusy(true);
+        setSetupError('');
+        try {
+          // 没写成时结果里的 reason / manual 就是用户要看的具体原因，同样不能当接口错误吞掉。
+          const result = await callPane('/pane/setup/trust', { thumbprint }, EXECUTION_RESULT);
+          setTrustResult(result);
+          setTrustConfirm(false);
+          // 后端在信任之后重新检查并返回最新状态（含重试 HTTPS 监听的结果），直接接着用。
+          if (result.summary) setSetup(result.summary);
+          toast2(result.ok ? '根证书已写入受信任存储' : '根证书没写成', result.ok ? 'ok' : 'danger');
+        } catch (err) {
+          setSetupError('信任根证书失败：' + String(err && err.message || err));
+          setTrustConfirm(false);
         }
         setSetupBusy(false);
       };
@@ -437,7 +538,9 @@ window.__ModuleLoader__.load({
       // 折起来也不能让人误以为「全好了」，所以摘要文字由 SetupCard 自己算，这里只给布尔值。
       const setupNeedsAction = Boolean(preview)
         || Boolean(setupError)
-        || Boolean(setup && !setup.ready && !runResult);
+        || Boolean(setup && !setup.ready && !runResult)
+        // 证书在但没被信任：核验指纹的入口不能被折起来，否则用户看不到还差这一步。
+        || Boolean(setup?.certificate?.needsTrust && !setup.certificate.ok);
       const setupExpanded = setupOpen === null ? setupNeedsAction : setupOpen;
 
       return h('div', { style: S.root },
@@ -478,6 +581,10 @@ window.__ModuleLoader__.load({
         h(SetupCard, {
           setup, busy, running: setupBusy, preview, runResult, error: setupError,
           onPreview: previewSetup, onRun: runSetupNow,
+          trustConfirm, trustResult,
+          onTrustAsk: () => setTrustConfirm(true),
+          onTrustCancel: () => setTrustConfirm(false),
+          onTrustRun: trustRootCertNow,
           open: setupExpanded, onToggle: () => setSetupOpen(!setupExpanded),
         }),
 

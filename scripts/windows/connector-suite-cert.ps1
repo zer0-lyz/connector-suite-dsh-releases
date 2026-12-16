@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-  [ValidateSet("Inspect", "Ensure", "Trust", "Probe")]
+  [ValidateSet("Inspect", "Ensure", "Trust", "TrustConfirmed", "Probe")]
   [string]$Action = "Inspect",
   [Parameter(Mandatory = $true)][string]$CertDir,
   [Parameter(Mandatory = $true)][string]$SettingsPath,
@@ -10,6 +10,9 @@ param(
   [string]$ExpectedPfxSha256 = "",
   [string]$ExpectedRootCerSha256 = "",
   [string]$ExpectedSettingsSha256 = "",
+  # TrustConfirmed 专用：调用方（面板）展示给用户核验并由用户明确确认的那个根证书 SHA-1 指纹。
+  # 留空表示没有确认过，脚本拒绝写根存储。
+  [string]$ExpectedRootThumbprint = "",
   [string]$RunId = (Get-Date -Format "yyyyMMdd-HHmmss-fff")
 )
 
@@ -303,6 +306,58 @@ function Invoke-Trust {
   return [ordered]@{ ok = $false; method = $null; reason = "写入 CurrentUser\Root 失败"; needsAdmin = $true }
 }
 
+# 用户已经在界面上核验过指纹并明确确认之后，才由这里把根证书写进 CurrentUser\Root。
+# 与 Invoke-Trust 的区别：那个动作按设计永远不代用户确认（Add-ToCurrentUserRoot 直接抛），
+# 这个动作要求调用方把"用户确认的那个指纹"原样传进来，脚本逐项比对一致才动手。
+# 只写当前用户根存储，不需要管理员权限；用内置 certutil，路径与参数都由本脚本给出。
+function Invoke-TrustConfirmed {
+  $fail = {
+    param([string]$Reason)
+    return [ordered]@{ ok = $false; method = $null; reason = $Reason; needsAdmin = $false; needsManual = $true }
+  }
+  $settings = Read-Settings
+  if (-not $settings) { return & $fail "certificate-settings.json 不存在" }
+  $rootThumbprint = [string]$settings.rootThumbprint
+  if ([string]::IsNullOrWhiteSpace($rootThumbprint)) { return & $fail "certificate-settings.json 缺少 rootThumbprint" }
+  $confirmed = ([string]$ExpectedRootThumbprint).Trim()
+  if ([string]::IsNullOrWhiteSpace($confirmed)) { return & $fail "未提供用户确认的根证书指纹，拒绝写入系统根存储" }
+  if (-not [string]::Equals($confirmed, $rootThumbprint, [System.StringComparison]::OrdinalIgnoreCase)) {
+    return & $fail "确认的指纹与 certificate-settings.json 记录的根证书指纹不一致"
+  }
+  if (-not (Test-Path -LiteralPath $rootCerPath -PathType Leaf)) { return & $fail "找不到导出的根证书文件 $rootCerPath" }
+  $exported = $null
+  try {
+    $exported = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($rootCerPath)
+    if ($exported.Thumbprint -ne $rootThumbprint) { return & $fail "导出的根证书指纹与记录不一致" }
+    if ($exported.Subject -ne $RootSubject) { return & $fail "导出的根证书 Subject 不是 $RootSubject" }
+    if ($exported.NotAfter -le (Get-Date)) { return & $fail "根证书已过期" }
+  } catch {
+    return & $fail "无法读取导出的根证书：$($_.Exception.Message)"
+  } finally {
+    if ($exported) { $exported.Dispose() }
+  }
+  $root = Find-InStore "My" $rootThumbprint
+  if (-not $root) { return & $fail "CurrentUser\My 里找不到本插件根证书" }
+  if (Find-InStore "Root" $rootThumbprint) {
+    return [ordered]@{ ok = $true; method = "current-user-root"; reason = ""; needsAdmin = $false; alreadyTrusted = $true; rootThumbprint = $rootThumbprint }
+  }
+  $output = ""
+  $exitCode = -1
+  try {
+    # -user 只写当前用户存储，不需要管理员权限；-f 覆盖同名条目。
+    $output = (& certutil.exe -user -addstore -f Root $rootCerPath 2>&1 | Out-String)
+    $exitCode = $LASTEXITCODE
+  } catch {
+    return & $fail "调用 certutil 失败：$($_.Exception.Message)"
+  }
+  if ($exitCode -ne 0) {
+    return & $fail ("certutil 写入 CurrentUser\Root 失败（退出码 {0}）：{1}" -f $exitCode, ($output -replace '\s+', ' ').Trim())
+  }
+  # 不采信命令自己的退出码：写完必须用 .NET 读回根存储确认。
+  if (-not (Find-InStore "Root" $rootThumbprint)) { return & $fail "写入后 CurrentUser\Root 里仍找不到该根证书" }
+  return [ordered]@{ ok = $true; method = "current-user-root"; reason = ""; needsAdmin = $false; alreadyTrusted = $false; rootThumbprint = $rootThumbprint }
+}
+
 function Initialize-CertificateProvider {
   # Cert: 驱动器由 Microsoft.PowerShell.Security 模块的 Certificate provider 提供。
   # 当 PSModulePath 里缺 $PSHOME\Modules（例如被 pwsh 7 的目录覆盖）时，New-SelfSignedCertificate
@@ -358,6 +413,10 @@ try {
   }
   if ($Action -eq "Trust") {
     Emit (Invoke-Trust)
+    exit 0
+  }
+  if ($Action -eq "TrustConfirmed") {
+    Emit (Invoke-TrustConfirmed)
     exit 0
   }
 

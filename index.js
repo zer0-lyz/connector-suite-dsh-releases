@@ -194,6 +194,78 @@ export function assertCertMissingMessage(message) {
   return true;
 }
 
+// ── HTTPS 监听的可重入运行时 ──────────────────────────────────────────
+// 证书物料可能在插件启动之后才由「一键配置」生成。启动时那次失败不能变成终身失败：
+// 监听做成可重入的，配置成功后由 setupTool / paneRoutes 调 state.retryHttps() 在进程内重起，
+// 用户不必重启插件或 DSH。
+const httpsRuntime = { close: null, disposed: false, pending: null };
+
+/**
+ * 起（或重起）40261 的 HTTPS 监听。永不抛：失败原因写进 state.httpsPortError，httpsPort 保持 null。
+ * - 已在监听：直接返回 { ok: true, alreadyRunning: true }；
+ * - 正在起：复用同一个 Promise，避免并发两次 listen 把端口占住；
+ * - 已释放（effect 清理后）：不起监听。
+ */
+export function startHttpsListener(ctx, paneHandler) {
+  if (httpsRuntime.disposed) return Promise.resolve({ ok: false, reason: 'disposed' });
+  if (state.httpsPort === HTTPS_PORT && !state.httpsPortError && httpsRuntime.close) {
+    return Promise.resolve({ ok: true, alreadyRunning: true });
+  }
+  if (httpsRuntime.pending) return httpsRuntime.pending;
+
+  // 失败路径只有一条：记原因、保持 httpsPort 为 null。
+  // 证书没配好不等于"没起来"：让 httpsPort 变成 40261 会让 checkOfficeRegistrationTarget 误判就绪。
+  const handleFailure = async (error) => {
+    const message = await describeListenError(error, HTTPS_PORT);
+    state.httpsPortError = message;
+    state.httpsPort = null;
+    // 显式断言：证书物料读不到时，文案必须仍然匹配 setupTool.js 的 /ENOENT|no such file|证书.*缺失/i。
+    // 不满足就是回归。断言在这里报出来而不是让 effect 抛出未处理拒绝——插件不能把 DSH 拖崩，
+    // 但回归必须是响的：error 级日志 + 状态里留标记。
+    if (error?.certMissing) {
+      try { assertCertMissingMessage(message); } catch (assertion) {
+        state.httpsCertContractBroken = String(assertion?.message || assertion);
+        ctx.logger?.error?.(`connector-suite: 证书缺失文案回归 —— ${state.httpsCertContractBroken}`);
+      }
+    }
+    ctx.logger?.warn?.(`connector-suite: https 端口 ${HTTPS_PORT} 未启用（${state.httpsPortError}），Office 加载项无法加载，WPS 侧不受影响`);
+    return { ok: false, reason: message, certMissing: error?.certMissing === true };
+  };
+
+  const run = (async () => {
+    let started;
+    try {
+      // Windows 只用 PFX 物料（不从 PFX 导 PEM）；macOS 分支用那对 PEM。
+      const tlsOptions = IS_WINDOWS
+        ? (() => { const { pfx, passphrase } = loadWindowsTlsMaterial(); return { pfx, passphrase }; })()
+        : { certPath: join(CERT_DIR, 'localhost.pem'), keyPath: join(CERT_DIR, 'localhost-key.pem') };
+      started = await listenFixedPortHttps(HTTPS_PORT, { ...tlsOptions, paneHandler, dshContext: ctx });
+    } catch (error) {
+      // 证书物料读不到是同步抛的；走同一条失败路径，httpsPort 保持 null。
+      return handleFailure(error);
+    }
+    if (httpsRuntime.disposed) {
+      try { await started(); } catch {}
+      return { ok: false, reason: 'disposed' };
+    }
+    httpsRuntime.close = started;
+    state.httpsPort = HTTPS_PORT;
+    state.httpsPortError = null;
+    state.httpsCertContractBroken = null;
+    // 监听真的起来了，就不再需要用户重启。
+    state.httpsRestartRequired = false;
+    // ::1 起不来不算失败：manifest 写死 localhost，但只要 127.0.0.1 通，多数解析顺序下都连得上。
+    if (started.loopbackNote) ctx.logger?.warn?.(`connector-suite: https 回环 ${started.loopbackNote}，localhost 若解析到 ::1 将连不上`);
+    ctx.logger?.info?.(`connector-suite: https 端口 ${HTTPS_PORT} 已就绪`);
+    return { ok: true };
+  })();
+
+  httpsRuntime.pending = run;
+  const clear = () => { if (httpsRuntime.pending === run) httpsRuntime.pending = null; };
+  run.then(clear, clear);
+  return run;
+}
+
 // DSH 端口上只登记静态路径。带会话号或命令号的接口（如 /api/sessions/{id}/heartbeat）
 // 在 DSH 的 connection.fetch 里没法用占位符登记，这些走固定端口，加载项本来就走那边。
 // 需要从 DSH 端口访问任意接口时，用 /api/connector/call 转发。
@@ -376,55 +448,18 @@ export function apply(ctx, config = {}) {
 
   // 3. 再开一条 https：Office 的 manifest 里写死了 https://localhost:40261，不给 tls 就加载不出任务窗格。
   //    证书读不到不崩——WPS 侧走 http 仍然可用，只把原因记进 state.httpsPortError 让人能查。
+  //    证书物料可能在插件启动之后才由「一键配置」生成，所以监听做成可重入的：
+  //    启动时试一次，之后每次配置成功都能在进程内重试（state.retryHttps），不必重启插件或 DSH。
   ctx.effect(() => {
-    let close;
-    let disposed = false;
-    // 失败路径只有一条：记原因、保持 httpsPort 为 null。
-    // 证书没配好不等于"没起来"：让 httpsPort 变成 40261 会让 checkOfficeRegistrationTarget 误判就绪。
-    const handleHttpsFailure = async (error) => {
-      const message = await describeListenError(error, HTTPS_PORT);
-      state.httpsPortError = message;
-      state.httpsPort = null;
-      // 显式断言：证书物料读不到时，文案必须仍然匹配 setupTool.js 的 /ENOENT|no such file|证书.*缺失/i。
-      // 不满足就是回归。断言在这里报出来而不是让 effect 抛出未处理拒绝——插件不能把 DSH 拖崩，
-      // 但回归必须是响的：error 级日志 + 状态里留标记。
-      if (error?.certMissing) {
-        try { assertCertMissingMessage(message); } catch (assertion) {
-          state.httpsCertContractBroken = String(assertion?.message || assertion);
-          ctx.logger?.error?.(`connector-suite: 证书缺失文案回归 —— ${state.httpsCertContractBroken}`);
-        }
-      }
-      if (state.httpsPort !== null) throw new Error('https 监听失败时 httpsPort 必须为 null');
-      ctx.logger?.warn?.(`connector-suite: https 端口 ${HTTPS_PORT} 未启用（${state.httpsPortError}），Office 加载项无法加载，WPS 侧不受影响`);
+    httpsRuntime.disposed = false;
+    state.retryHttps = () => startHttpsListener(ctx, paneHandler);
+    startHttpsListener(ctx, paneHandler);
+    return () => {
+      httpsRuntime.disposed = true;
+      const close = httpsRuntime.close;
+      httpsRuntime.close = null;
+      return close?.();
     };
-    let started;
-    try {
-      // Windows 只用 PFX 物料（不从 PFX 导 PEM）；macOS 分支逐字保持原样，用那对 PEM。
-      const tlsOptions = IS_WINDOWS
-        ? (() => { const { pfx, passphrase } = loadWindowsTlsMaterial(); return { pfx, passphrase }; })()
-        : { certPath: join(CERT_DIR, 'localhost.pem'), keyPath: join(CERT_DIR, 'localhost-key.pem') };
-      started = listenFixedPortHttps(HTTPS_PORT, {
-        ...tlsOptions,
-        paneHandler,
-        dshContext: ctx,
-      });
-    } catch (error) {
-      // 证书物料读不到是同步抛的；走同一条失败路径，httpsPort 保持 null。
-      handleHttpsFailure(error);
-      return () => {};
-    }
-    started.then((fn) => {
-      if (disposed) return fn();
-      close = fn;
-      state.httpsPort = HTTPS_PORT;
-      state.httpsPortError = null;
-      state.httpsCertContractBroken = null;
-      state.httpsRestartRequired = false;
-      // ::1 起不来不算失败：manifest 写死 localhost，但只要 127.0.0.1 通，多数解析顺序下都连得上。
-      if (fn.loopbackNote) ctx.logger?.warn?.(`connector-suite: https 回环 ${fn.loopbackNote}，localhost 若解析到 ::1 将连不上`);
-      ctx.logger?.info?.(`connector-suite: https 端口 ${HTTPS_PORT} 已就绪`);
-    }).catch(handleHttpsFailure);
-    return () => { disposed = true; return close?.(); };
   }, 'connector-suite: https port');
 
   // 4. 状态查询工具

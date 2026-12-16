@@ -336,6 +336,8 @@ async function runWindowsCertScript(action, paths, extra = {}) {
   if (extra.expectedPfx) args.push('-ExpectedPfxSha256', extra.expectedPfx);
   if (extra.expectedRootCer) args.push('-ExpectedRootCerSha256', extra.expectedRootCer);
   if (extra.expectedSettings) args.push('-ExpectedSettingsSha256', extra.expectedSettings);
+  // TrustConfirmed 专用：用户核验并确认的那个根证书 SHA-1 指纹，脚本逐项比对一致才写根存储。
+  if (extra.expectedRootThumbprint) args.push('-ExpectedRootThumbprint', extra.expectedRootThumbprint);
   const r = await tryRun('powershell.exe', args, { windowsHide: true, timeout: 180000, maxBuffer: 4 * 1024 * 1024 });
   const raw = String(r.stdout || '').trim();
   const line = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop() || '';
@@ -560,6 +562,38 @@ async function trustCertWindows(home) {
   if (r.invocationFailed) return { ok: false, method: null, reason: r.reason, needsAdmin: false };
   if (r.ok === true) return { ok: true, method: r.method || 'current-user-root' };
   return { ok: false, method: null, reason: r.reason || '写入 CurrentUser\\Root 失败', needsAdmin: r.needsAdmin === true, needsManual: r.needsManual === true };
+}
+
+/**
+ * Windows：用户已经在界面上核验过 SHA-1 指纹并明确确认之后，把根证书写进 CurrentUser\Root。
+ * 与 trustCertWindows 的区别：那个动作按设计永不代用户确认；这个动作要求调用方把
+ * "用户确认的那个指纹"原样传进来，脚本比对一致才动手，且写完用 .NET 读回根存储复核。
+ * 只写当前用户存储，不需要管理员权限。
+ */
+async function trustCertWindowsConfirmed(home, confirmedThumbprint) {
+  let paths;
+  try { paths = resolvePaths(home); } catch (error) { return { ok: false, method: null, reason: error.message, needsAdmin: false, needsManual: true }; }
+  const r = await runWindowsCertScript('TrustConfirmed', paths, { expectedRootThumbprint: confirmedThumbprint });
+  if (r.invocationFailed) return { ok: false, method: null, reason: r.reason, needsAdmin: false, needsManual: true };
+  if (r.ok === true) return { ok: true, method: r.method || 'current-user-root', alreadyTrusted: r.alreadyTrusted === true, rootThumbprint: r.rootThumbprint ?? null };
+  return { ok: false, method: null, reason: r.reason || '写入 CurrentUser\\Root 失败', needsAdmin: r.needsAdmin === true, needsManual: r.needsManual === true };
+}
+
+const ROOT_THUMBPRINT_RE = /^[0-9a-fA-F]{40}$/;
+
+/**
+ * 面板「信任根证书」动作。只在用户核验指纹并确认之后调用。
+ * 指纹必须是 40 位十六进制 SHA-1；脚本侧还会再比对 certificate-settings.json 里记录的值。
+ */
+export async function trustRootCert(opts = {}) {
+  const thumbprint = String(opts.thumbprint || '').trim().replace(/[\s:-]/g, '');
+  if (!ROOT_THUMBPRINT_RE.test(thumbprint)) {
+    return { ok: false, method: null, reason: '缺少有效的根证书 SHA-1 指纹（应为 40 位十六进制）', needsAdmin: false, needsManual: true };
+  }
+  if (!IS_WINDOWS) {
+    return { ok: false, method: null, reason: '一键信任目前只支持 Windows；macOS 请在钥匙串访问里手动信任根证书', needsAdmin: false, needsManual: true };
+  }
+  return trustCertWindowsConfirmed(opts.home, thumbprint.toUpperCase());
 }
 
 async function ensureCertMaterial(home) {
@@ -947,6 +981,10 @@ export function untrustedCertificateGuidance(certPath, material, platform = proc
   return [
     first,
     ...(platform === 'darwin' ? ['可在 macOS 钥匙串访问的证书信息中查看 SHA-256 指纹，并与通过独立可信渠道取得的预期指纹比对；自行查看指纹本身不能证明证书可信。'] : []),
+    // 下一步必须是能照抄的命令，而不是"请自行处理"。
+    ...(platform === 'win32'
+      ? ['核验无误后，在面板上点「信任根证书」；或手动执行（只写当前用户存储，不需要管理员权限）：', `certutil -user -addstore -f Root "${certPath}"`]
+      : ['核验无误后，在钥匙串访问里把该根证书设为「始终信任」。']),
     '手动信任核验后的根证书后，请重新运行完整配置。',
     ...(material.generated ? ['证书已生成，请重启 DSH 或插件以重新加载 HTTPS 监听。'] : []),
   ];
@@ -1021,8 +1059,6 @@ async function runSetupUnlocked(opts = {}) {
     }
   }
 
-  if (!dryRun && steps.some((s) => s.ok === false)) return { ok: false, dryRun, officeBaseUrl, wpsAddinUrl, steps, manual };
-
   // 2. Office 清单
   if (!opts.manifestText) {
     steps.push({ step: 'Office 加载项', changed: false, ok: false, note: '缺少清单内容' });
@@ -1039,8 +1075,6 @@ async function runSetupUnlocked(opts = {}) {
       : '打开 Excel 或 Word，在"插入 → 加载项"里找到 Connector Suite DSH 并点信任');
   }
 
-  if (!dryRun && steps.some((s) => s.ok === false)) return { ok: false, dryRun, officeBaseUrl, wpsAddinUrl, steps, manual };
-
   // 3. WPS 注册
   if (dryRun) {
     steps.push({ step: 'WPS 加载项', changed: false, note: `将写入 ${paths.wpsJsaddons}，地址 ${wpsAddinUrl}` });
@@ -1050,7 +1084,9 @@ async function runSetupUnlocked(opts = {}) {
     if (r.ok) manual.push('完全退出 WPS 再重新打开，在"工具 → 开发工具 → 加载项"里启用');
   }
 
-  if (!dryRun) manual.push('证书生成或更新后，请重启插件或 DSH 以重新启动 HTTPS 监听；完成后再次检查状态。');
+  // 证书未信任或证书步骤失败都不阻断 Office 清单与 WPS 注册：这两步与证书信任没有依赖关系，
+  // 先落地，再让面板把剩余项列出来。否则一次信任失败就等于整份配置一步都没写。
+  if (!dryRun) manual.push('证书生成或更新后，插件会自动重试 HTTPS 监听；若 40261 仍未就绪，请重启插件或 DSH 后再检查状态。');
   const failed = steps.filter((s) => s.ok === false);
   return { ok: failed.length === 0, dryRun, officeBaseUrl, wpsAddinUrl, steps, manual };
 }
