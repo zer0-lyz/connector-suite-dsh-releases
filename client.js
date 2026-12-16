@@ -258,7 +258,7 @@ window.__ModuleLoader__.load({
             setup.certificate.rootThumbprint
               ? h('div', null,
                   h('div', { style: S.hint },
-                    '这是本插件生成的自签根证书，只在本机有效。请打开「证书管理器 → 受信任的根证书颁发机构 → 证书」，找到同一张证书，核对它的 SHA-1 指纹与下面完全一致；一致后再写入当前用户根存储（不需要管理员权限）。'),
+                    '这是本插件生成的自签根证书，只在本机有效。请按 Win+R 输入 certmgr.msc 打开「证书管理器 → 个人 → 证书」，找到「Connector Suite DSH Local Root CA」，核对它的 SHA-1 指纹与下面完全一致；一致后再写入当前用户的受信任根证书存储（不需要管理员权限）。'),
                   h('div', { style: { ...S.pre, marginTop: 4, userSelect: 'all', fontVariantNumeric: 'tabular-nums' } },
                     formatThumbprint(setup.certificate.rootThumbprint)),
                   !trustConfirm
@@ -266,7 +266,7 @@ window.__ModuleLoader__.load({
                         h('button', { style: S.btn, onClick: onTrustAsk, disabled: busy || running }, '我已核验指纹'))
                     : h('div', { style: { marginTop: 6 } },
                         h('div', { style: { ...S.hint, color: BAD } },
-                          '确认把上面这个指纹的根证书写入「当前用户 → 受信任的根证书颁发机构」？'),
+                          '确认把上面这个指纹的根证书写入「当前用户 → 受信任的根证书颁发机构」？写入后本机将信任由这张根证书签发的本地 HTTPS 证书。'),
                         h('div', { style: { display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' } },
                           h('button', { style: S.btnPrimary, onClick: onTrustRun, disabled: busy || running }, running ? '写入中…' : '确认信任'),
                           h('button', { style: S.btnGhost, onClick: onTrustCancel, disabled: busy || running }, '取消'))))

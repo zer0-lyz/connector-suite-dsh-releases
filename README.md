@@ -1,9 +1,8 @@
 # Connector Suite · DSH 插件形态
 
-> **发行仓库说明**：本仓库只包含发行包中的可读源码和资源，不含私有开发历史（开发仓库保持私有）。当前源码对应 **v0.2.7**，自 v0.2.6 起适用个人非商业许可（见下方「许可 / License」与 [LICENSE](./LICENSE)）。
+> **发行仓库说明**：本仓库只包含发行包中的可读源码和资源，不含私有开发历史（开发仓库保持私有）。当前源码对应 **v0.2.8**，自该版本起适用个人非商业许可（见下方「许可 / License」与 [LICENSE](./LICENSE)）。
 >
-> 下载安装包：[v0.2.7](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.7) · [v0.2.4 历史测试包（MIT）](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.4)。v0.2.5 及更早版本依 MIT 发布，既有权利不受后续版本许可变更影响（历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)）。首次配置可能需要手动信任证书和加载项，请先在测试副本中使用。
-
+> 下载安装包：[v0.2.8](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.8) · [v0.2.4 历史测试包（MIT）](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.4)。v0.2.5 及更早版本依 MIT 发布，既有权利不受后续版本许可变更影响（历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)）。首次配置可能需要手动信任证书和加载项，请先在测试副本中使用。
 ## 许可 / License
 
 **个人非商业免费；企业或其他组织的内部使用、为客户提供服务时使用、商业分发须事先取得商业授权。**
@@ -52,7 +51,7 @@
 | 一键完整配置 | `connector_suite_setup` | 配置本插件独立证书、Office 清单和 WPS 加载项；首次生成证书后可能需要重启 DSH |
 | 连接器插件状态 | `connector_suite_status` | 只读检查：插件是否加载、固定端口是否就绪、上次配置结果 |
 
-重复配置会检查现有状态；证书生成后需重启插件或 DSH，使 HTTPS 加载新证书。macOS 配置会尝试在登录钥匙串信任独立根证书。Windows 已删除自动点击根证书安全警告的逻辑；用户必须自行核验根证书指纹，确认可信后手动信任，不能自动代为确认。手动信任后，重新运行完整配置并重启 DSH。配置期间请勿同时由其他程序修改 WPS 加载项注册文件，跨进程并发修改尚不能完全排除冲突。
+重复配置会检查现有状态；证书生成后需重启插件或 DSH，使 HTTPS 加载新证书。macOS 配置会尝试在登录钥匙串信任独立根证书。Windows 上用户先核验根证书 SHA-1 指纹，再在面板上点「我已核验指纹」→「确认信任」，脚本用 `certutil -user -addstore -f Root` 写入当前用户根存储（不需要管理员权限；该新路径尚未在真实 Windows 上复跑，若仍弹出确认框请按提示确认或按面板给出的命令手动信任）。信任后重新运行完整配置并重启 DSH。配置期间请勿同时由其他程序修改 WPS 加载项注册文件，跨进程并发修改尚不能完全排除冲突。
 
 **双端实机验证范围**：macOS 与 Windows 均已在真实宿主上完成以下验证——四宿主（WPS 表格 / WPS 文字 / Excel / Word）的安装、配置与加载项出现；读写与写后回读；保存后关闭再重新打开的持久化；真实证书的 Windows 集成测试；Excel 覆盖保护与 WPS 表格结构保护；新旧插件并存。**宿主版本号未记录**（macOS 与 Windows 两侧均待补），因此「已验证」不覆盖你自身的具体版本组合，升级宿主后请复验。
 

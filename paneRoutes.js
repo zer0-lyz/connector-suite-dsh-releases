@@ -62,7 +62,7 @@ function summarizeSetup(status) {
       state: certState,
       reason: cert.reason || null,
       ok: certState === 'ready',
-      // untrusted 单独标出来，面板好给"需要管理员权限"的说法
+      // untrusted 单独标出来：证书在但系统不信任，面板要给出核验指纹并确认信任的入口
       needsTrust: certState === 'untrusted',
       // 根证书 SHA-1 指纹：面板原样显示给用户核验，用户确认后原样回传，
       // 证书脚本再与 certificate-settings.json 里记录的值比对一致才写根存储。

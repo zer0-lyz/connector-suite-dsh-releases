@@ -555,12 +555,16 @@ async function ensureCertMaterialWindows(home) {
   };
 }
 
-/** Windows：把根证书写进 CurrentUser\Root；系统信任对话框由脚本自动确认，失败则提示手动信任。 */
+/**
+ * Windows：把根证书写进 CurrentUser\Root（只写当前用户存储，不需要管理员权限）。
+ * 由面板「一键配置」在用户明确点击后调用；写失败时返回具体原因并给出手工路径。
+ * 注意：certutil -user -addstore 这条新路径尚未在真实 Windows 上复跑。
+ */
 async function trustCertWindows(home) {
   const paths = resolvePaths(home);
   const r = await runWindowsCertScript('Trust', paths);
   if (r.invocationFailed) return { ok: false, method: null, reason: r.reason, needsAdmin: false };
-  if (r.ok === true) return { ok: true, method: r.method || 'current-user-root' };
+  if (r.ok === true) return { ok: true, method: r.method || 'current-user-root', alreadyTrusted: r.alreadyTrusted === true };
   return { ok: false, method: null, reason: r.reason || '写入 CurrentUser\\Root 失败', needsAdmin: r.needsAdmin === true, needsManual: r.needsManual === true };
 }
 
@@ -983,7 +987,7 @@ export function untrustedCertificateGuidance(certPath, material, platform = proc
     ...(platform === 'darwin' ? ['可在 macOS 钥匙串访问的证书信息中查看 SHA-256 指纹，并与通过独立可信渠道取得的预期指纹比对；自行查看指纹本身不能证明证书可信。'] : []),
     // 下一步必须是能照抄的命令，而不是"请自行处理"。
     ...(platform === 'win32'
-      ? ['核验无误后，在面板上点「信任根证书」；或手动执行（只写当前用户存储，不需要管理员权限）：', `certutil -user -addstore -f Root "${certPath}"`]
+      ? ['核验无误后，在面板上点「我已核验指纹」→「确认信任」；或手动执行（只写当前用户存储，不需要管理员权限）：', `certutil -user -addstore -f Root "${certPath}"`]
       : ['核验无误后，在钥匙串访问里把该根证书设为「始终信任」。']),
     '手动信任核验后的根证书后，请重新运行完整配置。',
     ...(material.generated ? ['证书已生成，请重启 DSH 或插件以重新加载 HTTPS 监听。'] : []),

@@ -231,9 +231,35 @@ function Remove-FromCurrentUserStore([string]$StoreName, [string]$Thumbprint) {
 }
 
 function Add-ToCurrentUserRoot([object]$Certificate) {
-  # 不代替用户操作 Windows 根证书信任提示，也不在后台尝试写入根存储。
-  # Ensure 会继续导出根证书供用户自行核验并决定是否手动信任。
-  throw "需要用户手动核验证书指纹并通过 Windows 证书管理器决定是否信任该根证书；脚本不会代为确认"
+  # 写入 CurrentUser\Root 只写当前用户存储，不需要管理员权限，也不自动点击任何系统弹窗（这条新路径尚未在真实 Windows 上复跑）；
+  # 用系统自带的 certutil.exe，参数与证书路径全部由脚本固定给出，不调用 cmd /c 拼命令。
+  # 只在调用方已核验并确认指纹后（Invoke-TrustConfirmed）或用户明确点了一键配置后才调用。
+  if (-not $Certificate -or -not $Certificate.Thumbprint) { throw "缺少要写入根存储的证书" }
+  if ($Certificate.Subject -ne $RootSubject) { throw "拒绝写入：证书 Subject 不是 $RootSubject" }
+  if (-not (Test-Path -LiteralPath $rootCerPath -PathType Leaf)) { throw "找不到导出的根证书文件 $rootCerPath" }
+  $exported = $null
+  try {
+    $exported = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($rootCerPath)
+    if (-not [string]::Equals([string]$exported.Thumbprint, [string]$Certificate.Thumbprint, [System.StringComparison]::OrdinalIgnoreCase)) {
+      throw "导出的根证书与要写入的证书指纹不一致"
+    }
+  } finally {
+    if ($exported) { $exported.Dispose() }
+  }
+  $output = ""
+  $exitCode = -1
+  try {
+    # -user 只写当前用户存储；-f 覆盖同名条目。
+    $output = (& certutil.exe -user -addstore -f Root $rootCerPath 2>&1 | Out-String)
+    $exitCode = $LASTEXITCODE
+  } catch {
+    throw "调用 certutil 失败：$($_.Exception.Message)"
+  }
+  if ($exitCode -ne 0) {
+    throw ("certutil 写入 CurrentUser\Root 失败（退出码 {0}）：{1}" -f $exitCode, ($output -replace '\s+', ' ').Trim())
+  }
+  # 不采信命令自己的退出码：写完必须用 .NET 读回根存储确认。
+  if (-not (Find-InStore "Root" $Certificate.Thumbprint)) { throw "写入后 CurrentUser\Root 里仍找不到该根证书" }
 }
 
 function Invoke-Inspect {
@@ -288,28 +314,24 @@ function Invoke-Trust {
   $root = Find-InStore "My" $rootThumbprint
   if (-not $root) { return [ordered]@{ ok = $false; method = $null; reason = "CurrentUser\My 里找不到本插件根证书"; needsAdmin = $false } }
   $already = Find-InStore "Root" $rootThumbprint
-  if (-not $already) {
-    try {
-      Add-ToCurrentUserRoot $root
-    } catch {
-      return [ordered]@{
-        ok = $false
-        method = $null
-        reason = $_.Exception.Message
-        needsAdmin = $false
-        needsManual = $true
-      }
+  if ($already) { return [ordered]@{ ok = $true; method = "current-user-root"; reason = ""; needsAdmin = $false; alreadyTrusted = $true; rootThumbprint = $rootThumbprint } }
+  try {
+    Add-ToCurrentUserRoot $root
+  } catch {
+    return [ordered]@{
+      ok = $false
+      method = $null
+      reason = $_.Exception.Message
+      needsAdmin = $false
+      needsManual = $true
     }
   }
-  $after = Find-InStore "Root" $rootThumbprint
-  if ($after) { return [ordered]@{ ok = $true; method = "current-user-root"; reason = ""; needsAdmin = $false } }
-  return [ordered]@{ ok = $false; method = $null; reason = "写入 CurrentUser\Root 失败"; needsAdmin = $true }
+  return [ordered]@{ ok = $true; method = "current-user-root"; reason = ""; needsAdmin = $false; alreadyTrusted = $false; rootThumbprint = $rootThumbprint }
 }
 
 # 用户已经在界面上核验过指纹并明确确认之后，才由这里把根证书写进 CurrentUser\Root。
-# 与 Invoke-Trust 的区别：那个动作按设计永远不代用户确认（Add-ToCurrentUserRoot 直接抛），
-# 这个动作要求调用方把"用户确认的那个指纹"原样传进来，脚本逐项比对一致才动手。
-# 只写当前用户根存储，不需要管理员权限；用内置 certutil，路径与参数都由本脚本给出。
+# 与 Invoke-Trust 的区别：这个动作要求调用方把"用户确认的那个指纹"原样传进来，脚本逐项比对一致才动手。
+# 只写当前用户根存储，不需要管理员权限；实际写入复用 Add-ToCurrentUserRoot（内置 certutil，路径与参数由本脚本给出）。
 function Invoke-TrustConfirmed {
   $fail = {
     param([string]$Reason)
@@ -341,20 +363,11 @@ function Invoke-TrustConfirmed {
   if (Find-InStore "Root" $rootThumbprint) {
     return [ordered]@{ ok = $true; method = "current-user-root"; reason = ""; needsAdmin = $false; alreadyTrusted = $true; rootThumbprint = $rootThumbprint }
   }
-  $output = ""
-  $exitCode = -1
   try {
-    # -user 只写当前用户存储，不需要管理员权限；-f 覆盖同名条目。
-    $output = (& certutil.exe -user -addstore -f Root $rootCerPath 2>&1 | Out-String)
-    $exitCode = $LASTEXITCODE
+    Add-ToCurrentUserRoot $root
   } catch {
-    return & $fail "调用 certutil 失败：$($_.Exception.Message)"
+    return & $fail $_.Exception.Message
   }
-  if ($exitCode -ne 0) {
-    return & $fail ("certutil 写入 CurrentUser\Root 失败（退出码 {0}）：{1}" -f $exitCode, ($output -replace '\s+', ' ').Trim())
-  }
-  # 不采信命令自己的退出码：写完必须用 .NET 读回根存储确认。
-  if (-not (Find-InStore "Root" $rootThumbprint)) { return & $fail "写入后 CurrentUser\Root 里仍找不到该根证书" }
   return [ordered]@{ ok = $true; method = "current-user-root"; reason = ""; needsAdmin = $false; alreadyTrusted = $false; rootThumbprint = $rootThumbprint }
 }
 
@@ -484,7 +497,7 @@ try {
       $createdCertificates += [ordered]@{ store = "Root"; thumbprint = $root.Thumbprint; subject = $root.Subject }
     } catch {
       # 信任失败不该把已经生成好的证书材料一起回滚掉：
-      # 留材料、报 untrusted，让上层提示用户手动信任（certmgr.msc → 受信任的根证书颁发机构）。
+      # 留材料、报 untrusted，让上层提示用户核验指纹后在面板点「确认信任」。
       $trustError = $_.Exception.Message
     }
   }
