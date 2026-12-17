@@ -952,7 +952,7 @@ export const tools = [
   },
   {
     name: "excel.write_blocks",
-    description: "Preferred low-latency path for multi-step Excel edits: apply values, formulas, multiple format blocks, validation, comments, autofit, and optional verifyRanges readback in one command.",
+    description: "Preferred low-latency path for multi-step Excel edits: apply values, formulas, multiple format blocks, validation, comments, autofit, and optional verifyRanges readback in one command. Set verifyAfterBatch=true to run all blocks in a single batched Excel.run with one consolidated verification sync that compares the written values/formulas/formulaRanges against the readback.",
     inputSchema: {
       type: "object",
       properties: {
@@ -961,6 +961,7 @@ export const tools = [
         bindingId: { type: "string" },
         continueOnError: { type: "boolean" },
         overwriteConfirmed: { type: "boolean" },
+        verifyAfterBatch: { type: "boolean" },
         verifyRanges: {
           type: "array",
           items: {
@@ -1093,6 +1094,40 @@ export const tools = [
         maxResults: { type: "number" },
       },
       required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "word.replace_text_batch",
+    description: "Replace multiple text targets in one Word batch. All targets are searched and validated before the first write (duplicate targets, chained replacements, missing matches or count mismatches mean zero writes), then written in one sync and read back once for verification unless verifyAfterBatch=false.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" },
+        documentKey: { type: "string" },
+        bindingId: { type: "string" },
+        verifyAfterBatch: { type: "boolean" },
+        trackRevisions: { type: "boolean" },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              opId: { type: "string" },
+              findText: { type: "string" },
+              replaceText: { type: "string" },
+              occurrence: { type: ["string", "number"] },
+              maxReplacements: { type: "number" },
+              expectedCount: { type: "number" },
+              matchCase: { type: "boolean" },
+              matchWholeWord: { type: "boolean" },
+            },
+            required: ["findText", "replaceText"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["items"],
       additionalProperties: false,
     },
   },
@@ -1363,7 +1398,7 @@ export const tools = [
   },
   {
     name: "word.read_document_structure",
-    description: "Read Word document or selection paragraph structure and basic formatting.",
+    description: "Read Word document or selection paragraph structure. mode=text loads only paragraph text, mode=structure adds style/styleBuiltIn, mode=full (default) adds fonts and paragraph formatting. Use startIndex/endIndex for a 0-based page window; truncated/nextStartIndex report remaining paragraphs.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1371,8 +1406,12 @@ export const tools = [
         documentKey: { type: "string" },
         bindingId: { type: "string" },
         target: { type: "string", enum: ["Document", "Selection"] },
+        mode: { type: "string", enum: ["text", "structure", "full"] },
         includeText: { type: "boolean" },
         maxTextLength: { type: "number" },
+        startIndex: { type: "number" },
+        endIndex: { type: "number" },
+        fields: { type: "array", items: { type: "string" } },
       },
       additionalProperties: false,
     },

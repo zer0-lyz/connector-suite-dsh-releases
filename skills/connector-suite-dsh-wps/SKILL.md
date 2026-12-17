@@ -49,7 +49,7 @@ description: |
 
 **写**
 - `connector_suite_et_write_range` — 写值 / 公式 / 数字格式（`formulaRanges` 单独给公式）
-- `connector_suite_et_write_blocks` — **一次调用写多块**，每块可带自己的格式。改多处用它，别循环调 write_range
+- `connector_suite_et_write_blocks` — **一次调用写多块**，每块可带自己的格式。改多处用它，别循环调 write_range；单次同步批量写入时默认带 `verifyAfterBatch` 回读验证（`verifyRanges` 可指定范围，`verifyAfterBatch: false` 关闭）
 - `connector_suite_et_format_range` — 字体、底色、边框、对齐、列宽、行高、数字格式
 - `connector_suite_et_insert_range` / `connector_suite_et_delete_range` — 插删单元格并位移
 - `connector_suite_et_add_worksheet` / `connector_suite_et_rename_worksheet` / `connector_suite_et_delete_worksheet`
@@ -64,7 +64,7 @@ description: |
 - `connector_suite_wpp_read_document_identity` — 文档名、路径
 - `connector_suite_wpp_read_document_text` — 正文全文（可给 `start`/`end`）
 - `connector_suite_wpp_read_selection` — 当前选中的内容
-- `connector_suite_wpp_list_paragraphs` — 段落清单，带序号和格式摘要（**按段落号操作前必须先调它**）
+- `connector_suite_wpp_list_paragraphs` — 段落清单，带序号和格式摘要（**按段落号操作前必须先调它**）；用 `fields` 只取需要的字段（如 `["index","text"]`）或 `lightweight: true` 避免整篇扫描与格式读取
 - `connector_suite_wpp_list_tables` / `connector_suite_wpp_read_table` / `connector_suite_wpp_read_table_cell` — 表格结构与内容
 - `connector_suite_wpp_find_text` / `connector_suite_wpp_find_block` — 定位
 - `connector_suite_wpp_read_format` / `connector_suite_wpp_read_paragraph_format` / `connector_suite_wpp_read_text_format` / `connector_suite_wpp_read_table_format` — 读格式
@@ -73,6 +73,7 @@ description: |
 - `connector_suite_wpp_insert_text` — 在当前光标处插入
 - `connector_suite_wpp_insert_after_paragraph` / `connector_suite_wpp_insert_before_paragraph` — 按段落号插入（比算字符偏移稳）
 - `connector_suite_wpp_replace_paragraph` / `connector_suite_wpp_replace_block` / `connector_suite_wpp_replace_between_anchors` — 替换
+- `connector_suite_wpp_replace_text_batch` — **一次调用做多处独立替换**：全文只扫一遍、预检（无命中/重复交叠/链式替换直接拒绝且零写入）、一次排队写入并按区间回读核对；每项 `{findText, replaceText, index?, occurrence?, ...}`，返回含逐项验证结果
 - `connector_suite_wpp_insert_table` / `connector_suite_wpp_insert_table_with_layout` / `connector_suite_wpp_insert_table_after_paragraph` — 插表格
 - `connector_suite_wpp_write_table_cell` / `connector_suite_wpp_replace_table_values` — 写表格内容
 - `connector_suite_wpp_insert_table_rows` / `connector_suite_wpp_insert_table_columns` / `connector_suite_wpp_delete_table_rows` / `connector_suite_wpp_delete_table_columns`

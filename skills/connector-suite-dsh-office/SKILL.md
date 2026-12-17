@@ -42,7 +42,7 @@ description: |
 
 **写**
 - `connector_suite_excel_write_range` — 写值 / 公式 / 数字格式
-- `connector_suite_excel_write_blocks` — **一次调用写多块**，每块可带格式、公式、批注、数据验证。改多处用它
+- `connector_suite_excel_write_blocks` — **一次调用写多块**，每块可带格式、公式、批注、数据验证。改多处用它；单次同步批量写入时默认带 `verifyAfterBatch` 回读验证（`verifyRanges` 可指定检查范围，`verifyAfterBatch: false` 关闭）
 - `connector_suite_excel_format_range` — 字体、底色、边框、对齐、列宽、行高、数字格式、合并、冻结窗格、自动筛选
 - `connector_suite_excel_autofit_columns` / `connector_suite_excel_apply_report_table_preset` — 列宽与报表版式预设
 - `connector_suite_excel_add_worksheet` / `connector_suite_excel_rename_worksheet` / `connector_suite_excel_delete_worksheet`
@@ -58,7 +58,7 @@ description: |
 
 **读**
 - `connector_suite_word_read_document_identity` — 文档名、路径
-- `connector_suite_word_read_document_structure` — 段落结构 + 基础格式
+- `connector_suite_word_read_document_structure` — 段落结构 + 基础格式；大文档用 `mode: "text"` 只取文本/角色，`mode: "structure"` 加样式元数据，`startIndex`/`endIndex` 分页，`fields` 限定格式字段（默认 `full` 全量较慢）
 - `connector_suite_word_read_selection` — 当前选中的
 - `connector_suite_word_read_tables` — 表格清单与单元格预览
 - `connector_suite_word_read_table_style` — 某个表格的样式
@@ -67,7 +67,8 @@ description: |
 
 **写**
 - `connector_suite_word_insert_text` — 在当前光标处插入
-- `connector_suite_word_replace_text_tracked` — 查找替换，可开修订模式（`trackRevisions`）
+- `connector_suite_word_replace_text_tracked` — 单条查找替换，可开修订模式（`trackRevisions`）
+- `connector_suite_word_replace_text_batch` — **一次调用做多处独立替换**：在同一个 Word.run 内集中查找、预检（无匹配/重复交叠/链式替换/`expectedCount` 不符直接拒绝且零写入）、一次排队写入并逐目标回读文本验证；每项 `{findText, replaceText, occurrence?, maxReplacements?, expectedCount?, matchCase?, matchWholeWord?}`，返回含 `verification` 与逐项结果
 - `connector_suite_word_insert_table` / `connector_suite_word_replace_table_values` — 插表格 / 换内容
 - `connector_suite_word_insert_image` / `connector_suite_word_format_image` / `connector_suite_word_delete_image`
 
@@ -85,7 +86,7 @@ description: |
 
 - 整表替换、跨节替换或其他结构性写入前，先说明保存及备份会落盘并取得用户明确同意；Word 没有本插件的保存工具，请用户在 Word 中保存。核对 `connector_suite_word_read_document_identity` 的身份和本地路径，将已保存文件复制到同目录 `_历史版本备份/`，使用不覆盖已有文件的时间戳文件名，并验证备份可读且对应当前保存版本。未保存、无本地路径或备份失败时停止写入，不要编造保存工具。
 - 文本替换前用 `connector_suite_word_find_text` 检查全文匹配及上下文；结果不完整或多处匹配时，扩大查找文本直到唯一，不能唯一定位就停止。对 `connector_suite_word_format_paragraphs` 的标题、包含文本及索引定位也要先用 `connector_suite_word_read_document_structure` 核对目标和相邻段落；段落索引变动后重新读取。用户明确要求批量替换时，逐项确认范围及预期数量，不因设置 `maxReplacements` 就假定目标正确。
-- 每批替换后用 `connector_suite_word_read_document_structure` 回读并核对受影响范围的标题、相邻内容及字数；该工具不支持分页，若长度限制或宿主能力使范围无法完整覆盖，停止后续操作并如实报告，不得声称验证通过。异常立即停止并报告。定位 `_历史版本备份/` 中最近且已验证的备份；恢复前说明覆盖影响并取得用户明确授权，确认目标关闭，恢复后重新打开绑定并回读。文件级修复仅在用户明确授权时使用，不能保证备份必然恢复成功。
+- 每批替换后用 `connector_suite_word_read_document_structure` 回读并核对受影响范围的标题、相邻内容及字数；大文档用 `mode`/`startIndex`/`endIndex` 分页读取，若长度限制或宿主能力使范围无法完整覆盖，停止后续操作并如实报告，不得声称验证通过。多处独立替换优先用 `connector_suite_word_replace_text_batch`，并检查返回的 `verification`。异常立即停止并报告。定位 `_历史版本备份/` 中最近且已验证的备份；恢复前说明覆盖影响并取得用户明确授权，确认目标关闭，恢复后重新打开绑定并回读。文件级修复仅在用户明确授权时使用，不能保证备份必然恢复成功。
 
 ## 已知的坑
 

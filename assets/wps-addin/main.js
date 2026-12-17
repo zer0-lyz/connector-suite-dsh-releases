@@ -7,7 +7,7 @@ function resolveWpsConnectorBridgeUrl() {
   }
   return origin;
 }
-const WPS_CONNECTOR_CLIENT_VERSION = "0.2.8";
+const WPS_CONNECTOR_CLIENT_VERSION = "0.3.0";
 const WPS_CONNECTOR_CLIENT_BUILD = "2026.12.10-dsh.1";
 const WPS_CONNECTOR_SELECTION_PREVIEW_CELL_LIMIT = 256;
 const WPS_CONNECTOR_ET_DISPLAY_TEXT_CELL_LIMIT = 256;
@@ -729,15 +729,58 @@ function wpsConnectorApplyFormulaMatrix(sheet, range, formulas) {
   if (!formulas) return false;
   const matrix = wpsConnectorNormalizeValues(formulas);
   const shape = wpsConnectorRangeShape(range, matrix);
-  let applied = false;
-  for (let r = 0; r < matrix.length; r += 1) {
-    const row = Array.isArray(matrix[r]) ? matrix[r] : [matrix[r]];
-    for (let c = 0; c < row.length; c += 1) {
-      const formula = row[c];
-      if (typeof formula === "string" && formula.trim()) {
-        sheet.Range(wpsConnectorA1(shape.row + r, shape.column + c)).Formula = formula;
-        applied = true;
+  const grid = matrix.map((row) => {
+    const cells = Array.isArray(row) ? row : [row];
+    return cells.map((cell) => typeof cell === "string" && cell.trim().length > 0);
+  });
+  const rowCount = grid.length;
+  const columnCount = rowCount ? Math.max(...grid.map((row) => row.length)) : 0;
+  if (!rowCount || !columnCount) return false;
+  const visited = grid.map((row) => row.map(() => false));
+  const assignRectangle = (r0, c0, height, width) => {
+    const start = wpsConnectorA1(shape.row + r0, shape.column + c0);
+    const end = wpsConnectorA1(shape.row + r0 + height - 1, shape.column + c0 + width - 1);
+    const rect = [];
+    for (let r = r0; r < r0 + height; r += 1) {
+      const row = [];
+      for (let c = c0; c < c0 + width; c += 1) row.push((Array.isArray(matrix[r]) ? matrix[r] : [matrix[r]])[c]);
+      rect.push(row);
+    }
+    const target = height === 1 && width === 1 ? sheet.Range(start) : sheet.Range(`${start}:${end}`);
+    try {
+      // One COM property set for the whole contiguous rectangle (dense fill or a formula column).
+      target.Formula = height === 1 && width === 1 ? rect[0][0] : rect;
+      return true;
+    } catch {
+      for (let r = r0; r < r0 + height; r += 1) {
+        for (let c = c0; c < c0 + width; c += 1) {
+          sheet.Range(wpsConnectorA1(shape.row + r, shape.column + c)).Formula = rect[r - r0][c - c0];
+        }
       }
+      return true;
+    }
+  };
+  let applied = false;
+  // Greedy maximal rectangles over non-empty formula cells: a 1000-row formula column becomes
+  // one 1000×1 assignment instead of 1000 per-cell assignments.
+  for (let r = 0; r < rowCount; r += 1) {
+    for (let c = 0; c < columnCount; c += 1) {
+      if (!grid[r][c] || visited[r][c]) continue;
+      let width = 0;
+      while (c + width < columnCount && grid[r][c + width] && !visited[r][c + width]) width += 1;
+      let height = 1;
+      while (r + height < rowCount) {
+        let full = true;
+        for (let k = 0; k < width; k += 1) {
+          if (!grid[r + height]?.[c + k] || visited[r + height][c + k]) { full = false; break; }
+        }
+        if (!full) break;
+        height += 1;
+      }
+      for (let rr = r; rr < r + height; rr += 1) {
+        for (let cc = c; cc < c + width; cc += 1) visited[rr][cc] = true;
+      }
+      if (assignRectangle(r, c, height, width)) applied = true;
     }
   }
   return applied;
@@ -926,7 +969,7 @@ function wpsConnectorScope() {
   // runtimeKey and remains eligible even if both Name and FullName are empty.
   const documentKey = documentIdentity.runtimeKey ? wpsConnectorDocumentKey(host, documentIdentity) : "";
   const sessionId = documentKey ? `wps-${host}-${wpsConnectorHash(documentKey)}` : "";
-  const capabilities = host === "et" ? ["et.read_selection", "et.select_range", "et.inspect_sheet_overlays", "et.delete_sheet_overlays", "et.list_worksheets", "et.add_worksheet", "et.rename_worksheet", "et.delete_worksheet", "et.read_range", "et.write_range", "et.format_range", "et.read_format_sample", "et.verify_range", "et.clear_range", "et.insert_range", "et.delete_range", "et.find_cells", "et.write_blocks", "et.save_workbook", "et.create_chart", "et.insert_picture", "et.insert_shape"] : host === "wpp" ? ["wpp.read_selection", "wpp.read_document_identity", "wpp.read_document_text", "wpp.select_range", "wpp.select_paragraph", "wpp.select_current_paragraph", "wpp.get_selection_range", "wpp.list_paragraphs", "wpp.get_paragraph_range", "wpp.find_block", "wpp.find_text", "wpp.replace_text", "wpp.replace_between_anchors", "wpp.replace_paragraph", "wpp.replace_current_paragraph", "wpp.replace_block", "wpp.insert_after_paragraph", "wpp.insert_before_paragraph", "wpp.insert_table_after_paragraph", "wpp.insert_table_before_paragraph", "wpp.read_format", "wpp.read_text_format", "wpp.apply_text_format", "wpp.read_paragraph_format", "wpp.apply_paragraph_format_by_indexes", "wpp.copy_paragraph_format", "wpp.copy_selected_paragraph_format_to_indexes", "wpp.compare_paragraph_format", "wpp.list_tables", "wpp.select_table", "wpp.replace_table_values", "wpp.ensure_table_sync_anchor", "wpp.resolve_table_sync_anchor", "wpp.read_table", "wpp.read_table_cell", "wpp.write_table_cell", "wpp.insert_table_rows", "wpp.delete_table_rows", "wpp.insert_table_columns", "wpp.delete_table_columns", "wpp.merge_table_cells", "wpp.format_table", "wpp.format_table_range", "wpp.format_table_rows", "wpp.format_table_columns", "wpp.read_table_format_sample", "wpp.read_table_format_range", "wpp.read_table_structure", "wpp.read_table_cell_styles", "wpp.read_table_format", "wpp.capture_table_format", "wpp.apply_table_format", "wpp.copy_table_style", "wpp.duplicate_table_appearance", "wpp.insert_table_with_layout", "wpp.reset_table_layout", "wpp.read_cell_format", "wpp.apply_cell_format", "wpp.read_row_heights", "wpp.set_row_heights", "wpp.read_column_widths", "wpp.set_column_widths", "wpp.read_merged_cells", "wpp.apply_merged_cells", "wpp.insert_image", "wpp.read_images", "wpp.format_image", "wpp.delete_image", "wpp.add_comment", "wpp.add_comment_by_text", "wpp.add_comments_batch", "wpp.read_comments", "wpp.delete_comment", "wpp.set_track_changes", "wpp.read_revisions", "wpp.accept_revision", "wpp.reject_revision", "wpp.accept_all_revisions", "wpp.reject_all_revisions", "wpp.list_styles", "wpp.apply_style", "wpp.insert_page_break", "wpp.insert_paragraph_break", "wpp.delete_extra_blank_paragraphs", "wpp.save_document", "wpp.insert_text", "wpp.insert_news_article", "wpp.format_selection", "wpp.set_paragraph", "wpp.insert_table", "wps.open_pane"] : [];
+  const capabilities = host === "et" ? ["et.read_selection", "et.select_range", "et.inspect_sheet_overlays", "et.delete_sheet_overlays", "et.list_worksheets", "et.add_worksheet", "et.rename_worksheet", "et.delete_worksheet", "et.read_range", "et.write_range", "et.format_range", "et.read_format_sample", "et.verify_range", "et.clear_range", "et.insert_range", "et.delete_range", "et.find_cells", "et.write_blocks", "et.save_workbook", "et.create_chart", "et.insert_picture", "et.insert_shape"] : host === "wpp" ? ["wpp.read_selection", "wpp.read_document_identity", "wpp.read_document_text", "wpp.select_range", "wpp.select_paragraph", "wpp.select_current_paragraph", "wpp.get_selection_range", "wpp.list_paragraphs", "wpp.get_paragraph_range", "wpp.find_block", "wpp.find_text", "wpp.replace_text", "wpp.replace_text_batch", "wpp.replace_between_anchors", "wpp.replace_paragraph", "wpp.replace_current_paragraph", "wpp.replace_block", "wpp.insert_after_paragraph", "wpp.insert_before_paragraph", "wpp.insert_table_after_paragraph", "wpp.insert_table_before_paragraph", "wpp.read_format", "wpp.read_text_format", "wpp.apply_text_format", "wpp.read_paragraph_format", "wpp.apply_paragraph_format_by_indexes", "wpp.copy_paragraph_format", "wpp.copy_selected_paragraph_format_to_indexes", "wpp.compare_paragraph_format", "wpp.list_tables", "wpp.select_table", "wpp.replace_table_values", "wpp.ensure_table_sync_anchor", "wpp.resolve_table_sync_anchor", "wpp.read_table", "wpp.read_table_cell", "wpp.write_table_cell", "wpp.insert_table_rows", "wpp.delete_table_rows", "wpp.insert_table_columns", "wpp.delete_table_columns", "wpp.merge_table_cells", "wpp.format_table", "wpp.format_table_range", "wpp.format_table_rows", "wpp.format_table_columns", "wpp.read_table_format_sample", "wpp.read_table_format_range", "wpp.read_table_structure", "wpp.read_table_cell_styles", "wpp.read_table_format", "wpp.capture_table_format", "wpp.apply_table_format", "wpp.copy_table_style", "wpp.duplicate_table_appearance", "wpp.insert_table_with_layout", "wpp.reset_table_layout", "wpp.read_cell_format", "wpp.apply_cell_format", "wpp.read_row_heights", "wpp.set_row_heights", "wpp.read_column_widths", "wpp.set_column_widths", "wpp.read_merged_cells", "wpp.apply_merged_cells", "wpp.insert_image", "wpp.read_images", "wpp.format_image", "wpp.delete_image", "wpp.add_comment", "wpp.add_comment_by_text", "wpp.add_comments_batch", "wpp.read_comments", "wpp.delete_comment", "wpp.set_track_changes", "wpp.read_revisions", "wpp.accept_revision", "wpp.reject_revision", "wpp.accept_all_revisions", "wpp.reject_all_revisions", "wpp.list_styles", "wpp.apply_style", "wpp.insert_page_break", "wpp.insert_paragraph_break", "wpp.delete_extra_blank_paragraphs", "wpp.save_document", "wpp.insert_text", "wpp.insert_news_article", "wpp.format_selection", "wpp.set_paragraph", "wpp.insert_table", "wps.open_pane"] : [];
   if (host === "et") capabilities.push("et.group_rows", "et.ungroup_rows", "et.read_row_outline");
   return { app, host, documentIdentity, documentKey, sessionId, capabilities };
 }
@@ -1997,7 +2040,7 @@ async function wpsConnectorEtReadRange(input = {}) {
   }
   return result;
 }
-function wpsConnectorEtWriteRange(input = {}) {
+function wpsConnectorEtPrepareWrite(input = {}) {
   const { sheet, range: requestedRange, address: requestedAddress } = wpsConnectorRange(input);
   const values = input.values !== undefined ? wpsConnectorRequireMatrix(input.values, "values") : null;
   const explicitFormulas = input.formulas !== undefined ? wpsConnectorRequireMatrix(input.formulas, "formulas") : null;
@@ -2026,10 +2069,26 @@ function wpsConnectorEtWriteRange(input = {}) {
   for (const item of formulaRanges) {
     wpsConnectorRangeForMatrix(sheet, sheet.Range(item.address), item.formulas, "formulaRanges[].formulas");
   }
+  return {
+    sheet,
+    range,
+    address,
+    requestedAddress,
+    fallbackSheetName: input.sheetName,
+    addressResized: fitted.resized,
+    values,
+    explicitFormulas,
+    numberFormats,
+    formulaRanges,
+    treatLeadingEqualsAsFormula: input.treatLeadingEqualsAsFormula !== false,
+  };
+}
+function wpsConnectorEtApplyPreparedWrite(prepared) {
+  const { sheet, range, address, requestedAddress, values, explicitFormulas, numberFormats, formulaRanges, treatLeadingEqualsAsFormula } = prepared;
   let formulasApplied = false;
   let numberFormatsApplied = false;
   if (values) range.Value2 = wpsConnectorNormalizeValues(values);
-  const formulas = explicitFormulas || (input.treatLeadingEqualsAsFormula !== false && values ? wpsConnectorLeadingEqualsToFormulas(values) : null);
+  const formulas = explicitFormulas || (treatLeadingEqualsAsFormula && values ? wpsConnectorLeadingEqualsToFormulas(values) : null);
   if (formulas) formulasApplied = wpsConnectorApplyFormulaMatrix(sheet, range, formulas);
   for (const item of formulaRanges) {
     if (wpsConnectorApplyFormulaMatrix(sheet, sheet.Range(item.address), item.formulas)) formulasApplied = true;
@@ -2041,15 +2100,18 @@ function wpsConnectorEtWriteRange(input = {}) {
   const shape = wpsConnectorRangeShape(range, values || formulas || [[null]]);
   return {
     host: "et",
-    sheetName: String(wpsConnectorCall(sheet.Name) || input.sheetName || ""),
+    sheetName: String(wpsConnectorCall(sheet.Name) || prepared.fallbackSheetName || ""),
     address,
     requestedAddress,
-    addressResized: fitted.resized,
+    addressResized: prepared.addressResized === true,
     rowCount: shape.rowCount,
     columnCount: shape.columnCount,
     formulasApplied,
     numberFormatsApplied,
   };
+}
+function wpsConnectorEtWriteRange(input = {}) {
+  return wpsConnectorEtApplyPreparedWrite(wpsConnectorEtPrepareWrite(input));
 }
 function wpsConnectorColorValue(value) {
   const text = String(value || "").replace("#", "");
@@ -2298,6 +2360,7 @@ function wpsConnectorEtFindCells(input = {}) {
   return { host: "et", sheetName: String(wpsConnectorMember(sheet, "Name") || input.sheetName || ""), query, count: results.length, results };
 }
 function wpsConnectorEtWriteBlocks(input = {}) {
+  if (input.verifyAfterBatch === true) return wpsConnectorEtWriteBlocksVerified(input);
   const results = [];
   for (const [index, block] of (input.blocks || []).entries()) {
     const steps = [];
@@ -2317,6 +2380,206 @@ function wpsConnectorEtWriteBlocks(input = {}) {
     }
   }
   return { host: "et", blockCount: (input.blocks || []).length, okCount: results.filter((r) => r.ok).length, failedCount: results.filter((r) => !r.ok).length, results };
+}
+function wpsConnectorEtNormalizeCompareValue(value) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number" && Object.is(value, -0)) return "0";
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+  return String(value);
+}
+function wpsConnectorEtNormalizeFormulaText(value) {
+  return String(value ?? "").replace(/\s+/g, "").toLowerCase();
+}
+function wpsConnectorEtCompareValueMatrix(expected, actual, field, targetAddress) {
+  const exp = wpsConnectorNormalizeValues(expected);
+  const act = wpsConnectorNormalizeValues(actual);
+  const diffs = [];
+  for (let r = 0; r < exp.length && diffs.length < 20; r += 1) {
+    const expRow = Array.isArray(exp[r]) ? exp[r] : [exp[r]];
+    const actRow = Array.isArray(act[r]) ? act[r] : [act[r]];
+    for (let c = 0; c < expRow.length && diffs.length < 20; c += 1) {
+      if (wpsConnectorEtNormalizeCompareValue(expRow[c]) !== wpsConnectorEtNormalizeCompareValue(actRow[c])) {
+        diffs.push({ address: targetAddress, field, row: r + 1, col: c + 1, expected: expRow[c], actual: actRow[c] ?? null });
+      }
+    }
+  }
+  return diffs;
+}
+function wpsConnectorEtCompareFormulaMatrix(expected, actual, targetAddress) {
+  const exp = wpsConnectorNormalizeValues(expected);
+  const act = wpsConnectorNormalizeValues(actual);
+  const diffs = [];
+  for (let r = 0; r < exp.length && diffs.length < 20; r += 1) {
+    const expRow = Array.isArray(exp[r]) ? exp[r] : [exp[r]];
+    const actRow = Array.isArray(act[r]) ? act[r] : [act[r]];
+    for (let c = 0; c < expRow.length && diffs.length < 20; c += 1) {
+      // Blank cells in the requested formula matrix mean "do not touch".
+      if (!(typeof expRow[c] === "string" && expRow[c].trim())) continue;
+      if (wpsConnectorEtNormalizeFormulaText(expRow[c]) !== wpsConnectorEtNormalizeFormulaText(actRow[c])) {
+        diffs.push({ address: targetAddress, field: "formulas", row: r + 1, col: c + 1, expected: expRow[c], actual: actRow[c] ?? null });
+      }
+    }
+  }
+  return diffs;
+}
+function wpsConnectorEtVerifyBlockWrite(record, diffs) {
+  const block = record.block;
+  const sheet = record.preparedWrite?.sheet || wpsConnectorSheet({ sheetName: block.sheetName });
+  const targetAddress = record.output?.address || block.address;
+  const range = sheet.Range(targetAddress);
+  let expectedCount = 0;
+  let checkedCount = 0;
+  if (block.values !== undefined) {
+    expectedCount += 1;
+    checkedCount += 1;
+    diffs.push(...wpsConnectorEtCompareValueMatrix(block.values, wpsConnectorMember(range, "Value2"), "values", targetAddress));
+  }
+  if (block.formulas !== undefined || (Array.isArray(block.formulaRanges) && block.formulaRanges.length)) {
+    const actual = wpsConnectorMember(range, "Formula") || wpsConnectorMember(range, "FormulaLocal");
+    if (block.formulas !== undefined) {
+      expectedCount += 1;
+      checkedCount += 1;
+      diffs.push(...wpsConnectorEtCompareFormulaMatrix(block.formulas, actual, targetAddress));
+    }
+    for (const item of (block.formulaRanges || [])) {
+      expectedCount += 1;
+      checkedCount += 1;
+      const sub = sheet.Range(item.address);
+      diffs.push(...wpsConnectorEtCompareFormulaMatrix(item.formulas, wpsConnectorMember(sub, "Formula") || wpsConnectorMember(sub, "FormulaLocal"), item.address));
+    }
+  }
+  if (block.format) {
+    const format = block.format;
+    if (typeof format.bold === "boolean") {
+      expectedCount += 1;
+      checkedCount += 1;
+      const actual = Boolean(Number(wpsConnectorMember(range.Font, "Bold")));
+      if (actual !== format.bold) diffs.push({ address: targetAddress, field: "bold", expected: format.bold, actual });
+    }
+    if (format.fillColor) {
+      expectedCount += 1;
+      checkedCount += 1;
+      const expected = wpsConnectorColorValue(format.fillColor);
+      const actual = Number(wpsConnectorMember(range.Interior, "Color"));
+      if (expected !== actual) diffs.push({ address: targetAddress, field: "fillColor", expected, actual });
+    }
+    if (format.fontColor) {
+      expectedCount += 1;
+      checkedCount += 1;
+      const expected = wpsConnectorColorValue(format.fontColor);
+      const actual = Number(wpsConnectorMember(range.Font, "Color"));
+      if (expected !== actual) diffs.push({ address: targetAddress, field: "fontColor", expected, actual });
+    }
+  }
+  return { expectedCount, checkedCount };
+}
+function wpsConnectorEtWriteBlocksVerified(input = {}) {
+  const blocks = Array.isArray(input.blocks) ? input.blocks : [];
+  const batchId = `et-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const timings = { totalMs: 0 };
+  const started = Date.now();
+  const records = [];
+  let preflightFailed = false;
+  // Phase 1: preflight every block without writing; any failure means zero writes.
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index] || {};
+    const record = { index, block, ready: false, ok: false, steps: [], hasWrite: false, hasFormat: false };
+    records.push(record);
+    try {
+      if (!block.address) wpsConnectorFail("INVALID_ADDRESS", "blocks[].address is required.", { field: "blocks[].address", index });
+      record.hasWrite = block.values !== undefined || Boolean(block.formulas || block.formulaRanges || block.numberFormats);
+      if (record.hasWrite) record.preparedWrite = wpsConnectorEtPrepareWrite({ ...block, sessionId: input.sessionId });
+      if (block.format) {
+        wpsConnectorRange({ sheetName: block.sheetName, address: block.address });
+        wpsConnectorAlignment(block.format.horizontalAlignment, "horizontalAlignment");
+        wpsConnectorAlignment(block.format.verticalAlignment, "verticalAlignment");
+        record.hasFormat = true;
+      }
+      record.ready = true;
+    } catch (error) {
+      preflightFailed = true;
+      record.error = wpsConnectorErrorDetails(error, `block:${index}`);
+    }
+  }
+  if (preflightFailed) {
+    const results = records.map((record) => ({
+      index: record.index,
+      address: record.block.address || "",
+      ok: false,
+      skipped: record.ready === true,
+      steps: [],
+      error: record.error || { code: "BATCH_PREFLIGHT_FAILED", message: "Batch preflight failed; no block was written.", details: {} },
+    }));
+    return {
+      host: "et", batchId, verifyAfterBatch: true, preflightFailed: true,
+      blockCount: blocks.length, okCount: 0, failedCount: results.length, results,
+      verification: { status: "preflight_failed", ok: false, expectedCount: 0, checkedCount: 0, mismatchCount: 0, diffs: [], truncated: false },
+      timings: { ...timings, totalMs: Date.now() - started },
+    };
+  }
+  // Phase 2: apply writes/formats. A host write failure stops unless continueOnError=true.
+  let stopped = false;
+  for (const record of records) {
+    if (stopped) {
+      record.skipped = true;
+      record.error = { code: "NOT_PROCESSED", message: "Block was not processed because an earlier block failed.", details: {} };
+      continue;
+    }
+    try {
+      if (record.hasWrite) {
+        record.output = wpsConnectorEtApplyPreparedWrite(record.preparedWrite);
+        record.steps.push({ step: "write", ok: true, result: record.output });
+      }
+      if (record.hasFormat) {
+        record.steps.push({ step: "format", ok: true, result: wpsConnectorEtFormatRange({ ...record.block.format, sheetName: record.block.sheetName, address: record.block.address, sessionId: input.sessionId }) });
+      }
+      record.ok = true;
+    } catch (error) {
+      record.ok = false;
+      record.error = wpsConnectorErrorDetails(error, `block:${record.index}`);
+      if (!input.continueOnError) stopped = true;
+    }
+  }
+  // Phase 3: one logical verification pass over applied blocks (readback per block).
+  const diffs = [];
+  let expectedCount = 0;
+  let checkedCount = 0;
+  let verificationError = null;
+  try {
+    for (const record of records) {
+      if (!record.ok) continue;
+      const counted = wpsConnectorEtVerifyBlockWrite(record, diffs);
+      expectedCount += counted.expectedCount;
+      checkedCount += counted.checkedCount;
+    }
+  } catch (error) {
+    verificationError = wpsConnectorErrorDetails(error, "verification");
+  }
+  const verification = verificationError
+    ? { status: "error", ok: false, expectedCount, checkedCount, mismatchCount: diffs.length, diffs: diffs.slice(0, 20), truncated: diffs.length > 20, error: verificationError }
+    : {
+        status: diffs.length === 0 ? "passed" : "mismatch",
+        ok: diffs.length === 0,
+        expectedCount,
+        checkedCount,
+        mismatchCount: diffs.length,
+        diffs: diffs.slice(0, 20),
+        truncated: diffs.length > 20,
+      };
+  const results = records.map((record) => {
+    const output = { index: record.index, address: record.block.address || "", ok: record.ok, steps: record.steps || [] };
+    if (record.skipped) output.skipped = true;
+    if (record.error) output.error = record.error;
+    return output;
+  });
+  timings.totalMs = Date.now() - started;
+  return {
+    host: "et", batchId, verifyAfterBatch: true, blockCount: blocks.length,
+    okCount: results.filter((item) => item.ok).length,
+    failedCount: results.filter((item) => !item.ok).length,
+    blocksOk: results.every((item) => item.ok) && verification.ok,
+    results, verification, timings,
+  };
 }
 function wpsConnectorWppSelection() {
   const app = wpsConnectorApp();
@@ -2409,10 +2672,10 @@ function wpsConnectorWppWithRevisionView(viewMode, callback) {
     if (snapshot.showInsertionsAndDeletions !== undefined) { try { view.ShowInsertionsAndDeletions = snapshot.showInsertionsAndDeletions; } catch {} }
   }
 }
-function wpsConnectorWppRegisterRange(range, label = "range") {
-  const nativeStart = Number(wpsConnectorMember(range, "Start"));
-  const nativeEnd = Number(wpsConnectorMember(range, "End"));
-  const text = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(range?.Text));
+function wpsConnectorWppRegisterRange(range, label = "range", prefetched = null) {
+  const nativeStart = prefetched?.nativeStart ?? Number(wpsConnectorMember(range, "Start"));
+  const nativeEnd = prefetched?.nativeEnd ?? Number(wpsConnectorMember(range, "End"));
+  const text = prefetched?.text ?? wpsConnectorWppNormalizeRangeText(wpsConnectorCall(range?.Text));
   const rangeId = `${label}-${wpsConnectorHash([nativeStart, nativeEnd, text].join("\u001f"))}`;
   wpsConnectorRangeIdMap[rangeId] = { range: wpsConnectorWppRangeDuplicate(range) || range, nativeStart, nativeEnd, text, createdAt: Date.now() };
   return rangeId;
@@ -2958,12 +3221,29 @@ function wpsConnectorWppParagraphItem(index) {
   const text = details.text.replace(new RegExp("\\n+$", "g"), "");
   return { index: paragraphIndex, paragraphIndex, paragraphCount, text, preview: text.slice(0, 240), range: details, styleName: String(wpsConnectorSafeGet(range, "Style") || ""), formatSummary: wpsConnectorWppParagraphFormatSummary(range), ...wpsConnectorWppRangeContext(range) };
 }
-function wpsConnectorWppParagraphLightItem(index) {
+function wpsConnectorWppParagraphLightItem(index, options = {}) {
   const { paragraphIndex, paragraphCount, range } = wpsConnectorWppParagraphRange(index);
-  const text = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(range?.Text)).replace(new RegExp("\\n+$", "g"), "");
-  const nativeStart = Number(wpsConnectorSafeGet(range, "Start"));
-  const nativeEnd = Number(wpsConnectorSafeGet(range, "End"));
-  return { index: paragraphIndex, paragraphIndex, paragraphCount, text, preview: text.slice(0, 240), range: { nativeStart, nativeEnd, text, length: text.length, rangeId: wpsConnectorWppRegisterRange(range, "paragraph") }, styleName: String(wpsConnectorSafeGet(range, "Style") || "") };
+  const fields = Array.isArray(options.fields) && options.fields.length ? options.fields : null;
+  const want = (name, fallback) => !fields || fields.includes(name) ? true : Boolean(fallback);
+  const wantTexture = want("text", want("preview", want("range", options.needRange)));
+  const rawText = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(range?.Text));
+  const text = rawText.replace(new RegExp("\\n+$", "g"), "");
+  const wantStyle = !fields || fields.includes("style") || fields.includes("styleName");
+  const wantRange = !fields || fields.includes("range") || options.needRange === true;
+  const wantPreview = !fields || fields.includes("preview");
+  let rangeValue = null;
+  if (wantRange || wantTexture) {
+    const nativeStart = Number(wpsConnectorSafeGet(range, "Start"));
+    const nativeEnd = Number(wpsConnectorSafeGet(range, "End"));
+    rangeValue = { nativeStart, nativeEnd, text, length: text.length, rangeId: wantRange ? wpsConnectorWppRegisterRange(range, "paragraph", { nativeStart, nativeEnd, text: rawText }) : undefined };
+    if (rangeValue.rangeId === undefined) delete rangeValue.rangeId;
+  }
+  return {
+    index: paragraphIndex, paragraphIndex, paragraphCount, text,
+    preview: wantPreview ? text.slice(0, 240) : "",
+    range: rangeValue,
+    styleName: wantStyle ? String(wpsConnectorSafeGet(range, "Style") || "") : "",
+  };
 }
 function wpsConnectorWppListParagraphs(input = {}) {
   const started = Date.now();
@@ -2980,13 +3260,14 @@ function wpsConnectorWppListParagraphs(input = {}) {
   const lightweight = input.lightweight === true || Array.isArray(input.fields);
   const includeFormatSummary = input.includeFormatSummary !== false;
   const fields = Array.isArray(input.fields) && input.fields.length ? input.fields : null;
+  const fieldsNeedRange = Boolean(fields && (fields.includes("range") || rangeMode === "text" || fields.includes("normalizedStart") || fields.includes("normalizedEnd") || fields.includes("nativeStart") || fields.includes("nativeEnd")));
   const items = [];
   let lastIndex = startIndex - 1;
   let stoppedByTimeout = false;
   for (let i = startIndex; i <= count && i <= endIndex && items.length < maxCount; i += 1) {
     if (Date.now() - started > maxMs) { stoppedByTimeout = true; break; }
     let full = null;
-    try { full = lightweight ? wpsConnectorWppParagraphLightItem(i) : wpsConnectorWppParagraphItem(i); }
+    try { full = lightweight ? wpsConnectorWppParagraphLightItem(i, { fields, needRange: fieldsNeedRange }) : wpsConnectorWppParagraphItem(i); }
     catch (error) { full = { index: i, paragraphIndex: i, paragraphCount: count, text: "", preview: "", range: null, styleName: "", error: { message: error.message || String(error) } }; }
     lastIndex = i;
     if (rangeMode === "text") {
@@ -3267,6 +3548,133 @@ function wpsConnectorWppReplaceText(input = {}) {
     replacements.unshift({ index: target.index, start: target.start, end: target.end, nativeStart: target.nativeStart, nativeEnd: target.nativeEnd, before, after: replaceText, beforePreview: target.preview });
   }
   return { host: "wpp", replaced: replacements.length > 0, replacedCount: replacements.length, findText: String(input.findText || ""), replaceText, replacements };
+}
+function wpsConnectorWppReplaceTextBatch(input = {}) {
+  const started = Date.now();
+  const items = Array.isArray(input.items) ? input.items : [];
+  if (!items.length) wpsConnectorFail("INVALID_ARGUMENT", "items is required and must contain at least one replacement.", { field: "items" });
+  const modelBefore = wpsConnectorWppTextModel();
+  const contentStart = Number(modelBefore.contentStart || 0);
+  const planned = [];
+  // Preflight: resolve every target before the first write. Any failure means zero writes.
+  for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
+    const item = items[itemIndex] || {};
+    const findText = String(item.findText || "");
+    if (!findText) wpsConnectorFail("INVALID_ARGUMENT", "items[].findText is required.", { field: "items[].findText", itemIndex });
+    const replaceText = String(item.replaceText ?? "");
+    const targets = wpsConnectorWppTextTargets({ ...item, query: findText, maxResults: item.maxResults || 1000 }).targets;
+    for (const target of targets) {
+      const resolved = target.range ? wpsConnectorWppResolvedFromRange(target.range, target.text) : wpsConnectorWppResolveRange({ start: target.start, end: target.end });
+      if (!resolved.exactMatch) {
+        wpsConnectorFail("RANGE_MAPPING_DRIFT", "Resolved range does not match target text.", { itemIndex, opId: item.opId, target: { ...target, range: undefined }, resolvedText: resolved.resolvedText, attempts: resolved.attempts });
+      }
+      const nativeStart = Number(target.nativeStart ?? resolved.nativeStart);
+      const nativeEnd = Number(target.nativeEnd ?? resolved.nativeEnd);
+      if (!Number.isFinite(nativeStart) || !Number.isFinite(nativeEnd) || nativeEnd < nativeStart) {
+        wpsConnectorFail("RANGE_MAPPING_DRIFT", "Target range has no usable native offsets.", { itemIndex, opId: item.opId, nativeStart, nativeEnd });
+      }
+      planned.push({ itemIndex, opId: item.opId, item, findText, replaceText, target, resolved, nativeStart, nativeEnd });
+    }
+  }
+  // Descending document order: earlier offsets stay valid while later ones are replaced.
+  planned.sort((a, b) => b.nativeStart - a.nativeStart);
+  for (let i = 1; i < planned.length; i += 1) {
+    if (planned[i].nativeEnd > planned[i - 1].nativeStart) {
+      wpsConnectorFail("OVERLAPPING_REPLACEMENTS", "Replacement targets overlap; nothing was written.", {
+        first: { itemIndex: planned[i - 1].itemIndex, nativeStart: planned[i - 1].nativeStart, nativeEnd: planned[i - 1].nativeEnd },
+        second: { itemIndex: planned[i].itemIndex, nativeStart: planned[i].nativeStart, nativeEnd: planned[i].nativeEnd },
+      });
+    }
+  }
+  const applied = [];
+  for (const entry of planned) {
+    const before = entry.resolved.resolvedText;
+    try { entry.resolved.range.Text = entry.replaceText; } catch (error) {
+      wpsConnectorFail("HOST_UNSUPPORTED", "WPS Writer text replacement is not available.", {
+        hostMessage: error.message, appliedCount: applied.length, failedEntry: { itemIndex: entry.itemIndex, findText: entry.findText, target: { ...entry.target, range: undefined } },
+      });
+    }
+    applied.push({ ...entry, before });
+  }
+  const replacements = applied.slice().sort((a, b) => a.nativeStart - b.nativeStart).map((entry) => ({
+    itemIndex: entry.itemIndex, opId: entry.opId, index: entry.target.index,
+    nativeStart: entry.nativeStart, nativeEnd: entry.nativeEnd,
+    before: entry.before, after: entry.replaceText, beforePreview: entry.target.preview,
+  }));
+  const itemResults = items.map((item, index) => ({
+    index, opId: item?.opId, findText: String(item?.findText || ""), replaceText: String(item?.replaceText ?? ""),
+    replacedCount: applied.filter((entry) => entry.itemIndex === index).length,
+  }));
+  let verification = null;
+  if (input.verifyAfterBatch !== false && applied.length) {
+    try {
+      let expected = modelBefore.raw;
+      const inserted = [];
+      for (const entry of applied) {
+        const s = entry.nativeStart - contentStart;
+        const e = entry.nativeEnd - contentStart;
+        if (s < 0 || e > expected.length || e < s) {
+          throw new Error(`Replacement offsets out of document bounds: start=${s}, end=${e}, length=${expected.length}`);
+        }
+        expected = expected.slice(0, s) + entry.replaceText + expected.slice(e);
+        inserted.push({ entry, s, originalLength: e - s });
+      }
+      const modelAfter = wpsConnectorWppTextModel();
+      const actual = modelAfter.raw;
+      const diffs = [];
+      if (expected !== actual) {
+        let first = 0;
+        while (first < expected.length && first < actual.length && expected[first] === actual[first]) first += 1;
+        if (diffs.length < 20) {
+          diffs.push({
+            field: "documentText", expectedLength: expected.length, actualLength: actual.length, firstDifference: first,
+            expectedPreview: expected.slice(Math.max(0, first - 20), first + 40),
+            actualPreview: actual.slice(Math.max(0, first - 20), first + 40),
+          });
+        }
+      }
+      // Per-item check: each replacement's text must sit at its shifted final position.
+      const ascending = inserted.slice().sort((a, b) => a.s - b.s);
+      let shift = 0;
+      const itemOk = new Map();
+      for (const record of ascending) {
+        const finalStart = record.s + shift;
+        const finalText = actual.slice(finalStart, finalStart + record.entry.replaceText.length);
+        const ok = finalText === record.entry.replaceText;
+        if (!ok && diffs.length < 20) {
+          diffs.push({ field: "item", itemIndex: record.entry.itemIndex, opId: record.entry.opId, address: undefined, finalStart, expected: record.entry.replaceText, actual: finalText });
+        }
+        itemOk.set(record.entry.itemIndex, (itemOk.get(record.entry.itemIndex) !== false) && ok);
+        shift += record.entry.replaceText.length - record.originalLength;
+      }
+      const expectedCount = items.length;
+      const checkedCount = itemResults.filter((result) => result.replacedCount > 0 && itemOk.has(result.index)).length;
+      verification = {
+        status: diffs.length === 0 ? "passed" : "mismatch",
+        ok: diffs.length === 0,
+        expectedCount, checkedCount,
+        mismatchCount: diffs.length,
+        diffs: diffs.slice(0, 20),
+        truncated: diffs.length > 20,
+      };
+    } catch (error) {
+      verification = {
+        status: "error", ok: false, expectedCount: items.length, checkedCount: 0,
+        mismatchCount: 0, diffs: [], truncated: false, error: { code: error.code || "VERIFICATION_FAILED", message: error.message || String(error) },
+      };
+    }
+  }
+  const appliedItemCount = itemResults.filter((result) => result.replacedCount > 0).length;
+  return {
+    host: "wpp", batchId: `wpp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    verifyAfterBatch: input.verifyAfterBatch !== false,
+    itemCount: items.length, appliedItemCount,
+    replaced: applied.length > 0, replacedCount: applied.length,
+    items: itemResults, replacements,
+    ...(verification ? { verification } : {}),
+    blocksOk: itemResults.every((result) => result.replacedCount > 0) && verification?.ok !== false,
+    timings: { totalMs: Date.now() - started },
+  };
 }
 function wpsConnectorWppSingleTextTarget(input, field) {
   const text = String(input[field] || "");
@@ -5597,6 +6005,7 @@ async function wpsConnectorExecute(command) {
   if (command.toolName === "wpp.find_block") return wpsConnectorWppFindBlock(command.input || {});
   if (command.toolName === "wpp.find_text") return wpsConnectorWppFindText(command.input || {});
   if (command.toolName === "wpp.replace_text") return wpsConnectorWppReplaceText(command.input || {});
+  if (command.toolName === "wpp.replace_text_batch") return wpsConnectorWppReplaceTextBatch(command.input || {});
   if (command.toolName === "wpp.replace_between_anchors") return wpsConnectorWppReplaceBetweenAnchors(command.input || {});
   if (command.toolName === "wpp.replace_paragraph") return wpsConnectorWppReplaceParagraph(command.input || {});
   if (command.toolName === "wpp.replace_current_paragraph") return wpsConnectorWppReplaceCurrentParagraph(command.input || {});
@@ -5709,7 +6118,7 @@ async function wpsConnectorPollOnce() {
   const sessionIds = host === "et" && wpsConnectorOpenSessionIds !== null
     ? wpsConnectorOpenSessionIds : (wpsConnectorSessionId ? [wpsConnectorSessionId] : []);
   const results = await Promise.all([...new Set(sessionIds)].map((sessionId) => wpsConnectorPollSession(sessionId)));
-  if (results.some(Boolean)) wpsConnectorFastPollUntil = Date.now() + 5000;
+  if (results.some(Boolean)) wpsConnectorWakeCommandPump(60000);
   return results.some(Boolean);
 }
 function wpsConnectorWakeCommandPump(durationMs = 6000) {

@@ -13,6 +13,7 @@ import {
   createStore, nowIso, queryBool, normalizeHost, documentKeyFor, publicSession,
   registerSession, heartbeatSession, takeNextCommand, completeCommand,
   listSessions, commandDebugSummary, pruneOfflineSessions, reconcileSessions,
+  waitForNextCommand,
 } from './sessionStore.js';
 import {
   loadBindings, persistBindings, persistAgentProviderState, removeBinding,
@@ -533,9 +534,13 @@ async function dispatch(request, url, path, method, dshContext) {
   const nextCommand = /^\/api\/sessions\/([^/]+)\/commands\/next$/.exec(path);
   if (nextCommand && method === 'GET') {
     const session = requireSession(nextCommand[1]);
-    const taken = takeNextCommand(store, session);
+    const waitMs = Math.min(Math.max(Number(url.searchParams.get('waitMs') || 0), 0), 25000);
+    let taken = takeNextCommand(store, session);
+    if (!taken.command && !taken.busy && waitMs > 0) {
+      taken = await waitForNextCommand(store, session, waitMs);
+    }
     if (taken.busy) return json(200, { ok: true, command: null, busy: true });
-    if (!taken.command) return json(200, { ok: true, command: null });
+    if (!taken.command) return json(200, { ok: true, command: null, ...(taken.waitTimedOut ? { waited: true } : {}) });
     return json(200, { ok: true, command: taken.command });
   }
 

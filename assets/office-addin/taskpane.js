@@ -270,6 +270,7 @@ function capabilitiesForHost() {
       "word.add_comment_to_range",
       "word.find_text",
       "word.replace_text_tracked",
+      "word.replace_text_batch",
       "word.read_comments",
       "word.read_revisions",
       "word.read_tables",
@@ -835,6 +836,15 @@ function collectFormulaCells(formulas) {
 
 function writeFormulaCells(range, formulas) {
   const cells = collectFormulaCells(formulas);
+  if (cells.length) {
+    const size = matrixSize(formulas);
+    // Dense formula matrix: assign the whole rectangle once instead of one proxy per cell.
+    if (size && range.rowCount === size.rows && range.columnCount === size.columns
+      && cells.length === range.rowCount * range.columnCount) {
+      range.formulas = formulas;
+      return cells.length;
+    }
+  }
   for (const cell of cells) {
     range.getCell(cell.rowIndex, cell.columnIndex).formulas = [[cell.formula]];
   }
@@ -2186,7 +2196,7 @@ async function excelApplyReportTablePreset(input = {}) {
   });
 }
 
-async function verifyExcelWriteRanges(context, verifyRanges = []) {
+function scheduleExcelVerifyRanges(context, verifyRanges = []) {
   const entries = [];
   for (const item of verifyRanges) {
     if (!item?.address) continue;
@@ -2207,7 +2217,10 @@ async function verifyExcelWriteRanges(context, verifyRanges = []) {
     const loadedBorders = item.includeFormats === true ? loadRangeFormats(range, formatWarnings) : {};
     entries.push({ item, sheet, range, includeValues, includeFormulas, formatWarnings, loadedBorders });
   }
-  await context.sync();
+  return entries;
+}
+
+function collectExcelVerifyRanges(entries) {
   return entries.map(({ item, sheet, range, includeValues, includeFormulas, formatWarnings, loadedBorders }) => {
     const output = {
       sheetName: sheet.name,
@@ -2227,9 +2240,307 @@ async function verifyExcelWriteRanges(context, verifyRanges = []) {
   });
 }
 
+async function verifyExcelWriteRanges(context, verifyRanges = []) {
+  const entries = scheduleExcelVerifyRanges(context, verifyRanges);
+  await context.sync();
+  return collectExcelVerifyRanges(entries);
+}
+
+function normalizeExcelCompareValue(value) {
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (value === null || value === undefined) return "";
+  return String(value);
+}
+
+function excelValuesEqual(expected, actual) {
+  if (!Array.isArray(expected)) return true;
+  if (!Array.isArray(actual)) return false;
+  if (expected.length !== actual.length) return false;
+  for (let r = 0; r < expected.length; r += 1) {
+    const expRow = Array.isArray(expected[r]) ? expected[r] : [expected[r]];
+    const actRow = Array.isArray(actual[r]) ? actual[r] : [actual[r]];
+    if (expRow.length !== actRow.length) return false;
+    for (let c = 0; c < expRow.length; c += 1) {
+      if (normalizeExcelCompareValue(expRow[c]) !== normalizeExcelCompareValue(actRow[c])) return false;
+    }
+  }
+  return true;
+}
+
+function normalizeExcelFormula(value) {
+  return String(value ?? "").replace(/\s+/g, "").toLowerCase();
+}
+
+function normalizedExcelFormulaMatrix(matrix) {
+  const rows = Array.isArray(matrix) ? matrix : [];
+  return rows.map((row) => (Array.isArray(row) ? row : [row]).map((cell) => normalizeExcelFormula(cell)));
+}
+
+function excelFormulasEqual(expected, actual) {
+  if (!Array.isArray(expected) || !Array.isArray(actual)) return false;
+  const exp = normalizedExcelFormulaMatrix(expected);
+  const act = normalizedExcelFormulaMatrix(actual);
+  if (exp.length !== act.length) return false;
+  for (let r = 0; r < exp.length; r += 1) {
+    if (exp[r].length !== act[r].length) return false;
+    for (let c = 0; c < exp[r].length; c += 1) {
+      // Blank entries in the requested formula matrix are "do not touch", not expected values.
+      if (exp[r][c] && exp[r][c] !== act[r][c]) return false;
+    }
+  }
+  return true;
+}
+
+function compareExcelWriteVerification(blocks, verificationRanges) {
+  const diffs = [];
+  let expectedCount = 0;
+  let checkedCount = 0;
+  for (const block of blocks) {
+    if (!block?.ok) continue;
+    const output = verificationRanges.find((item) => {
+      const sameSheet = !block.sheetName || !item.sheetName || item.sheetName === block.sheetName;
+      return sameSheet && rangeLocalAddress(item.address) === rangeLocalAddress(block.address);
+    });
+    const pushDiff = (field, expected, actual) => {
+      if (diffs.length < 20) diffs.push({ sheetName: output?.sheetName || block.sheetName || "active", address: block.address, field, expected, actual });
+    };
+    if (!output) {
+      expectedCount += 1;
+      pushDiff("range", block.address, null);
+      continue;
+    }
+    if (block.values !== undefined) {
+      expectedCount += 1;
+      checkedCount += 1;
+      if (!excelValuesEqual(block.values, output.values)) pushDiff("values", block.values, output.values ?? null);
+    }
+    if (block.formulas !== undefined) {
+      expectedCount += 1;
+      checkedCount += 1;
+      if (!excelFormulasEqual(block.formulas, output.formulas)) pushDiff("formulas", block.formulas, output.formulas ?? null);
+    }
+    if (block.formulaRanges && block.formulaRanges.length) {
+      for (const item of block.formulaRanges) {
+        if (!item?.address) continue;
+        expectedCount += 1;
+        const sub = verificationRanges.find((entry) => rangeLocalAddress(entry.address) === rangeLocalAddress(item.address)
+          && (!block.sheetName || !entry.sheetName || entry.sheetName === block.sheetName));
+        if (!sub) {
+          if (diffs.length < 20) diffs.push({ sheetName: block.sheetName || "active", address: item.address, field: "formulaRange", expected: item.address, actual: null });
+          continue;
+        }
+        checkedCount += 1;
+        if (!excelFormulasEqual(item.formulas, sub.formulas)) {
+          if (diffs.length < 20) diffs.push({ sheetName: sub.sheetName || block.sheetName || "active", address: item.address, field: "formulas", expected: item.formulas, actual: sub.formulas ?? null });
+        }
+      }
+    }
+  }
+  return {
+    status: diffs.length === 0 && checkedCount === expectedCount ? "passed" : "mismatch",
+    ok: diffs.length === 0 && checkedCount === expectedCount,
+    expectedCount,
+    checkedCount,
+    mismatchCount: diffs.length,
+    diffs,
+    truncated: diffs.length >= 20,
+  };
+}
+
+async function excelWriteBlocksBatch(input = {}, blocks) {
+  const batchId = `excel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return Excel.run(async (context) => {
+    const timings = { preflightMs: 0, writeMs: 0, verifyMs: 0 };
+    const totalStarted = Date.now();
+    let syncCount = 1; // sync 1: consolidated preflight
+    const preflightStarted = Date.now();
+    const records = [];
+    for (let index = 0; index < blocks.length; index += 1) {
+      const block = blocks[index] || {};
+      const confirmed = block.overwriteConfirmed === true || input.overwriteConfirmed === true;
+      const record = {
+        index, block, confirmed,
+        result: { index, type: "block", sheetName: block.sheetName || "active", address: block.address || "", ok: false, written: false, formatted: false, dataValidationSet: false, commented: false },
+      };
+      records.push(record);
+      try {
+        if (!block.address) {
+          const error = new Error("block.address is required.");
+          error.code = "INVALID_ARGUMENT";
+          throw error;
+        }
+        const sheet = block.sheetName ? context.workbook.worksheets.getItem(block.sheetName) : context.workbook.worksheets.getActiveWorksheet();
+        const range = sheet.getRange(block.address);
+        sheet.load("name");
+        const fields = ["address", "rowCount", "columnCount"];
+        if (!confirmed) fields.push("values", "formulas", "text");
+        range.load(fields);
+        const formulaTargets = [];
+        if (!confirmed && Array.isArray(block.formulaRanges)) {
+          for (const item of block.formulaRanges) {
+            if (!item?.address || !Array.isArray(item.formulas)) continue;
+            const target = sheet.getRange(item.address);
+            target.load(["address", "rowCount", "columnCount"]);
+            const cells = collectFormulaCells(item.formulas).map((cell) => {
+              const targetCell = target.getCell(cell.rowIndex, cell.columnIndex);
+              targetCell.load(["values", "formulas", "text", "rowCount", "columnCount"]);
+              return { ...cell, targetCell };
+            });
+            formulaTargets.push({ target, cells });
+          }
+        }
+        Object.assign(record, { sheet, range, formulaTargets });
+      } catch (error) {
+        record.error = error;
+      }
+    }
+    await context.sync(); // sync 1: one consolidated preflight
+    timings.preflightMs = Date.now() - preflightStarted;
+    const writeStarted = Date.now();
+    let stopped = false;
+    for (const record of records) {
+      if (stopped) break;
+      const { block, range, confirmed, index } = record;
+      try {
+        if (record.error) throw record.error;
+        if (block.values !== undefined) assertMatrixFits("values", block.values, range, block);
+        if (block.formulas !== undefined) assertMatrixFits("formulas", block.formulas, range, block);
+        if (block.numberFormats !== undefined) assertMatrixFits("numberFormats", block.numberFormats, range, block);
+        for (const { target, cells } of record.formulaTargets || []) {
+          for (const cell of cells) {
+            if (cell.rowIndex >= target.rowCount || cell.columnIndex >= target.columnCount) {
+              const error = new Error(`formulaRanges cell exceeds target range ${target.address}.`);
+              error.code = "RANGE_SIZE_MISMATCH";
+              throw error;
+            }
+          }
+        }
+        if (!confirmed) {
+          const nonEmptyCellCount = countNonEmptyCells(range);
+          const formulaRangeNonEmptyCellCount = (record.formulaTargets || []).reduce(
+            (sum, item) => sum + item.cells.reduce((n, cell) => n + countNonEmptyCells(cell.targetCell), 0), 0,
+          );
+          if (nonEmptyCellCount > 0 || formulaRangeNonEmptyCellCount > 0) {
+            const error = new Error(`Target ranges contain non-empty cells (${nonEmptyCellCount} in the main range, ${formulaRangeNonEmptyCellCount} in formulaRanges). Set overwriteConfirmed=true to write.`);
+            error.code = "TARGET_RANGE_NOT_EMPTY";
+            error.details = { sheetName: block.sheetName || "", address: block.address, nonEmptyCellCount, formulaRangeNonEmptyCellCount };
+            throw error;
+          }
+        }
+        if (block.dataValidation && !range.dataValidation) throw new Error("Excel data validation API is unavailable in this Office host.");
+        if (block.comment && (!context.workbook.comments || typeof context.workbook.comments.add !== "function")) throw new Error("Excel comments API is unavailable in this Office host.");
+        if (block.values) range.values = block.values;
+        if (block.numberFormats) range.numberFormat = block.numberFormats;
+        const formulaCellsWritten = writeFormulaCells(range, block.formulas);
+        const formulaRangesWritten = writeFormulaRanges(record.sheet, block.formulaRanges);
+        if (block.format) applyExcelFormatToRange(range, record.sheet, block.format);
+        if (block.autofitColumns === true) range.format.autofitColumns();
+        if (block.autofitRows === true) range.format.autofitRows();
+        if (block.dataValidation) {
+          if (block.dataValidation.clear) range.dataValidation.clear();
+          else {
+            if (block.dataValidation.rule) range.dataValidation.rule = block.dataValidation.rule;
+            if (block.dataValidation.prompt) range.dataValidation.prompt = block.dataValidation.prompt;
+            if (block.dataValidation.errorAlert) range.dataValidation.errorAlert = block.dataValidation.errorAlert;
+            if (typeof block.dataValidation.ignoreBlanks === "boolean") range.dataValidation.ignoreBlanks = block.dataValidation.ignoreBlanks;
+          }
+        }
+        if (block.comment) {
+          const commentText = typeof block.comment === "string" ? block.comment : block.comment.text || "";
+          context.workbook.comments.add(range.address, commentText);
+        }
+        record.scheduled = true;
+        record.formulaCellsWritten = formulaCellsWritten;
+        record.formulaRangesWritten = formulaRangesWritten;
+      } catch (error) {
+        record.result.error = { code: error.code || "BLOCK_FAILED", message: formatOfficeError(error), details: error.details || null };
+        if (input.continueOnError !== true) stopped = true;
+      }
+    }
+    await context.sync(); // sync 2: one consolidated write sync
+    syncCount += 1;
+    timings.writeMs = Date.now() - writeStarted;
+    for (const record of records) {
+      if (!record.scheduled) continue;
+      const { block, range, sheet } = record;
+      Object.assign(record.result, {
+        ok: true, sheetName: sheet.name, address: range.address, rowCount: range.rowCount, columnCount: range.columnCount,
+        written: Boolean(block.values || record.formulaCellsWritten || record.formulaRangesWritten),
+        formatted: Boolean(block.format),
+        dataValidationSet: Boolean(block.dataValidation && !block.dataValidation.clear),
+        commented: Boolean(block.comment),
+        formulaCellsWritten: record.formulaCellsWritten,
+        formulaRangesWritten: record.formulaRangesWritten,
+      });
+      if (block.dataValidation) record.result.dataValidationCleared = Boolean(block.dataValidation.clear);
+      if (block.autofitColumns === true) record.result.autofitColumns = true;
+      if (block.autofitRows === true) record.result.autofitRows = true;
+    }
+    const results = records.map((record) => record.result);
+    let verification = null;
+    const verifyStarted = Date.now();
+    let verifyInput = [];
+    if (Array.isArray(input.verifyRanges) && input.verifyRanges.length) {
+      verifyInput = input.verifyRanges;
+    } else {
+      for (const record of records) {
+        if (!record.scheduled) continue;
+        const block = record.block;
+        verifyInput.push({
+          sheetName: block.sheetName,
+          address: block.address,
+          includeValues: block.values !== undefined,
+          includeFormulas: block.formulas !== undefined || (Array.isArray(block.formulaRanges) && block.formulaRanges.length > 0),
+          includeNumberFormats: block.numberFormats !== undefined,
+          includeFormats: block.format !== undefined,
+        });
+        for (const item of (Array.isArray(block.formulaRanges) ? block.formulaRanges : [])) {
+          if (!item?.address || !Array.isArray(item.formulas)) continue;
+          verifyInput.push({
+            sheetName: block.sheetName,
+            address: item.address,
+            includeValues: false,
+            includeFormulas: true,
+            includeNumberFormats: false,
+            includeFormats: false,
+          });
+        }
+      }
+    }
+    if (results.some((result) => result.ok) && verifyInput.length) {
+      try {
+        const entries = scheduleExcelVerifyRanges(context, verifyInput);
+        await context.sync(); // sync 3: one consolidated verification sync
+        syncCount += 1;
+        const verifiedRanges = collectExcelVerifyRanges(entries);
+        const comparison = compareExcelWriteVerification(results, verifiedRanges);
+        verification = { ...comparison, ranges: verifiedRanges };
+      } catch (error) {
+        verification = { ok: false, status: "error", ranges: [], error: { code: error.code || "VERIFICATION_FAILED", message: formatOfficeError(error), details: error.details || null } };
+      }
+    }
+    timings.verifyMs = Date.now() - verifyStarted;
+    timings.totalMs = Date.now() - totalStarted;
+    for (const record of records) {
+      if (!record.scheduled && !record.result.error) {
+        record.result.skipped = true;
+        record.result.error = { code: "NOT_PROCESSED", message: "Block was not processed because an earlier block failed.", details: null };
+      }
+    }
+    return {
+      host: "Excel", batchId, verifyAfterBatch: true,
+      blockCount: blocks.length, processedBlockCount: results.length,
+      blocksOk: results.length === blocks.length && results.every((item) => item.ok) && verification?.ok !== false,
+      results, ...(verification ? { verification } : {}), timings,
+      syncCount,
+    };
+  });
+}
+
 async function excelWriteBlocks(input = {}) {
   const blocks = Array.isArray(input.blocks) ? input.blocks : [];
   if (blocks.length === 0) throw new Error("blocks is required and must contain at least one block.");
+  if (input.verifyAfterBatch === true) return excelWriteBlocksBatch(input, blocks);
   const results = [];
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index] || {};
@@ -2895,6 +3206,21 @@ function paragraphStructure(paragraph, range, index, role, input, warnings = [])
   return item;
 }
 
+function buildWordParagraphStructure(entry, paragraph, range, input, warnings, mode) {
+  if (mode === "full") return paragraphStructure(paragraph, range, entry.index, entry.role, input, warnings);
+  const item = {
+    index: entry.index,
+    previewText: previewText(entry.text, input.maxTextLength || 120),
+    role: entry.role,
+  };
+  if (mode === "structure") {
+    item.style = safeReadWordProperty(paragraph, "style", warnings, `paragraph ${entry.index}.style`);
+    item.styleBuiltIn = safeReadWordProperty(paragraph, "styleBuiltIn", warnings, `paragraph ${entry.index}.styleBuiltIn`);
+  }
+  if (input.includeText) item.text = entry.text;
+  return item;
+}
+
 async function loadWordParagraphStructures(context, input = {}) {
   const target = input.target || "Document";
   const range = target === "Selection" ? context.document.getSelection() : context.document.body;
@@ -2902,34 +3228,82 @@ async function loadWordParagraphStructures(context, input = {}) {
     throw new Error("Word paragraph collection API is unavailable for the selected target.");
   }
   const paragraphs = range.paragraphs;
-  paragraphs.load("items");
-  await context.sync();
-  const items = paragraphs.items || [];
   const warnings = [];
-  const ranges = items.map((paragraph, index) => safeLoadWordParagraphFormatting(paragraph, index, warnings));
-  await context.sync();
+  let items = [];
+  try {
+    paragraphs.load("items/text");
+    await context.sync();
+    items = paragraphs.items || [];
+  } catch (bulkError) {
+    // Some hosts/mocks only allow loading the item collection, then each paragraph's text.
+    paragraphs.load("items");
+    await context.sync();
+    items = paragraphs.items || [];
+    for (let index = 0; index < items.length; index += 1) {
+      try { items[index].load("text"); }
+      catch (error) { warnings.push(`paragraph ${index} load text: ${formatOfficeError(error)}`); }
+    }
+    await context.sync();
+  }
+  const mode = ["text", "structure", "full"].includes(input.mode) ? input.mode : "full";
+  const total = items.length;
+  const startIndex = input.startIndex !== undefined ? Math.max(0, Math.min(total, Math.floor(Number(input.startIndex)))) : 0;
+  const endIndex = input.endIndex !== undefined ? Math.max(startIndex - 1, Math.min(total - 1, Math.floor(Number(input.endIndex)))) : total - 1;
   let nonEmptyIndex = 0;
-  const structures = items.map((paragraph, index) => {
-    const text = paragraph.text || "";
+  const base = [];
+  for (let index = 0; index < total; index += 1) {
+    const text = items[index].text || "";
     const role = classifyParagraphRole(text, nonEmptyIndex, input);
     if (role !== "blank") nonEmptyIndex += 1;
-    return paragraphStructure(paragraph, ranges[index], index, role, input, warnings);
-  });
-  return { items, ranges, structures, warnings };
+    base.push({ index, text, role });
+  }
+  const selected = [];
+  for (let index = startIndex; index <= endIndex; index += 1) selected.push(base[index]);
+  const ranges = new Array(total).fill(null);
+  if (mode === "structure" && selected.length) {
+    for (const entry of selected) {
+      try { items[entry.index].load(["style", "styleBuiltIn"]); }
+      catch (error) { warnings.push(`paragraph ${entry.index} load style: ${formatOfficeError(error)}`); }
+    }
+    await context.sync();
+  } else if (mode === "full" && selected.length) {
+    for (const entry of selected) ranges[entry.index] = safeLoadWordParagraphFormatting(items[entry.index], entry.index, warnings);
+    await context.sync();
+  }
+  const structures = selected.map((entry) => buildWordParagraphStructure(entry, items[entry.index], ranges[entry.index], input, warnings, mode));
+  const truncated = endIndex < total - 1;
+  return {
+    items, ranges, structures, warnings, mode, totalCount: total,
+    startIndex, endIndex, truncated,
+    nextStartIndex: truncated ? endIndex + 1 : null,
+  };
 }
 
 async function wordReadDocumentStructure(input) {
+  input = input || {};
+  const mode = ["text", "structure", "full"].includes(input.mode) ? input.mode : "full";
+  const fields = Array.isArray(input.fields) && input.fields.length ? input.fields : null;
   return Word.run(async (context) => {
     const result = await loadWordParagraphStructures(context, {
       preset: "news_article",
       detectHeadings: true,
-      ...(input || {}),
+      ...input,
+      mode,
     });
+    const paragraphs = fields
+      ? result.structures.map((item) => Object.fromEntries(fields.filter((field) => field in item).map((field) => [field, item[field]])))
+      : result.structures;
     return {
       host: "Word",
-      target: input?.target || "Document",
-      paragraphCount: result.structures.length,
-      paragraphs: result.structures,
+      target: input.target || "Document",
+      mode,
+      paragraphCount: result.totalCount,
+      returnedCount: paragraphs.length,
+      startIndex: result.startIndex,
+      endIndex: result.endIndex,
+      truncated: result.truncated,
+      nextStartIndex: result.nextStartIndex,
+      paragraphs,
       warnings: result.warnings,
     };
   });
@@ -3099,8 +3473,15 @@ function applyWordParagraphEdit(paragraph, range, input = {}, warnings = [], ind
 async function wordFormatParagraphs(input) {
   return Word.run(async (context) => {
     const options = { target: "Document", includeText: true, detectHeadings: true, ...(input || {}) };
-    const { items, ranges, structures, warnings } = await loadWordParagraphStructures(context, options);
+    // First read only text/roles, then load paragraph formatting for the targets that will actually be edited.
+    const { items, structures, warnings } = await loadWordParagraphStructures(context, { ...options, mode: "text" });
     const targetIndexes = buildParagraphTargetIndexes(structures, options);
+    const ranges = new Array(items.length).fill(null);
+    for (const index of targetIndexes) {
+      if (!items[index]) continue;
+      ranges[index] = safeLoadWordParagraphFormatting(items[index], index, warnings);
+    }
+    if (targetIndexes.length) await context.sync();
     const results = [];
     for (const index of targetIndexes) {
       const paragraph = items[index];
@@ -4192,6 +4573,141 @@ async function wordReplaceTextTracked(input) {
       changedCount: changed.length,
       changes: changed,
       warnings,
+    };
+  });
+}
+
+async function wordReplaceTextBatch(input = {}) {
+  const started = Date.now();
+  const items = Array.isArray(input.items) ? input.items : [];
+  if (!items.length) throw new Error("items is required and must contain at least one replacement.");
+  const verify = input.verifyAfterBatch !== false;
+  return Word.run(async (context) => {
+    const warnings = [];
+    if (!context.document.body || typeof context.document.body.search !== "function") {
+      throw new Error("Word search API is unavailable in this host.");
+    }
+    const normalized = items.map((item, itemIndex) => {
+      const findText = String(item?.findText ?? "");
+      if (!findText.trim()) throw new Error(`items[${itemIndex}].findText is required.`);
+      return {
+        itemIndex, opId: item?.opId, findText, needle: findText.trim(), replaceText: String(item?.replaceText ?? ""),
+        occurrence: item?.occurrence, maxReplacements: item?.maxReplacements, expectedCount: item?.expectedCount,
+        matchCase: Boolean(item?.matchCase), matchWholeWord: Boolean(item?.matchWholeWord),
+      };
+    });
+    // Guard duplicate targets and chained replacements before any write is queued.
+    const targetKeys = new Map();
+    for (const item of normalized) {
+      const key = `${item.matchCase ? "c" : "i"}:${item.matchWholeWord ? "w" : ""}:${item.needle}`;
+      const wantsAll = item.occurrence === undefined || item.occurrence === null || item.occurrence === "all";
+      const prior = targetKeys.get(key);
+      if (prior === true || (prior && item.occurrence === prior)) {
+        throw new Error(`Duplicate or overlapping batch target for "${item.needle}"; nothing was written.`);
+      }
+      targetKeys.set(key, wantsAll ? true : item.occurrence);
+    }
+    for (const a of normalized) {
+      for (const b of normalized) {
+        if (a === b || a.needle === b.needle) continue;
+        if (b.findText && a.replaceText.includes(b.findText)) {
+          throw new Error(`Chained replacement refused: replaceText for "${a.needle}" contains "${b.findText}"; nothing was written.`);
+        }
+      }
+    }
+    // Phase 1: queue every search in one batch, then load all matches and their text.
+    const searches = normalized.map((item) => {
+      const collection = context.document.body.search(item.needle, searchOptions(item));
+      collection.load("items");
+      return collection;
+    });
+    await context.sync();
+    const perItemMatches = searches.map((collection) => collection.items || []);
+    for (const matches of perItemMatches) for (const range of matches) range.load("text");
+    await context.sync();
+    // Resolve targets and validate counts/occurrences before the first write.
+    for (const item of normalized) {
+      const matches = perItemMatches[item.itemIndex] || [];
+      item.matchedCount = matches.length;
+      if (!matches.length) throw new Error(`No match found for "${item.needle}"; nothing was written.`);
+      let targets;
+      const wantsAll = item.occurrence === undefined || item.occurrence === null || item.occurrence === "all";
+      if (wantsAll) {
+        targets = item.maxReplacements ? matches.slice(0, Math.max(1, Math.floor(Number(item.maxReplacements)))) : matches;
+      } else {
+        const occurrence = Math.floor(Number(item.occurrence));
+        if (!Number.isFinite(occurrence) || occurrence < 0 || occurrence >= matches.length) {
+          throw new Error(`Occurrence ${item.occurrence} out of range for "${item.needle}" (${matches.length} match(es)); nothing was written.`);
+        }
+        targets = [matches[occurrence]];
+      }
+      if (item.expectedCount !== undefined && Number(item.expectedCount) !== targets.length) {
+        throw new Error(`Expected ${item.expectedCount} match(es) for "${item.needle}" but resolved ${targets.length}; nothing was written.`);
+      }
+      item.targets = targets;
+    }
+    if (input.trackRevisions && Object.prototype.hasOwnProperty.call(context.document, "changeTrackingMode")) {
+      try { context.document.changeTrackingMode = "TrackAll"; }
+      catch (error) { warnings.push(`trackRevisions: ${formatOfficeError(error)}`); }
+    }
+    // Phase 2: queue every replacement, then a single sync.
+    const applied = [];
+    for (const item of normalized) {
+      for (const range of item.targets) {
+        const beforeText = range.text || "";
+        range.insertText(item.replaceText, Word.InsertLocation.replace);
+        applied.push({ itemIndex: item.itemIndex, opId: item.opId, needle: item.needle, range, beforeText, replaceText: item.replaceText });
+      }
+    }
+    await context.sync();
+    // Phase 3: read each written range back once and compare locally.
+    let verification = null;
+    if (verify && applied.length) {
+      try {
+        for (const record of applied) record.range.load("text");
+        await context.sync();
+        const diffs = [];
+        let checkedCount = 0;
+        let failedCount = 0;
+        for (const record of applied) {
+          let actual = "";
+          try { actual = String(record.range.text ?? ""); } catch (error) { actual = `<<error: ${formatOfficeError(error)}>>`; }
+          if (actual === record.replaceText) checkedCount += 1;
+          else {
+            failedCount += 1;
+            if (diffs.length < 20) diffs.push({ itemIndex: record.itemIndex, opId: record.opId, expected: record.replaceText, actual: actual.slice(0, 200) });
+          }
+        }
+        verification = {
+          status: failedCount === 0 && checkedCount === applied.length ? "passed" : "mismatch",
+          ok: failedCount === 0 && checkedCount === applied.length,
+          expectedCount: applied.length, checkedCount, mismatchCount: failedCount,
+          diffs, truncated: failedCount > diffs.length,
+        };
+      } catch (error) {
+        verification = {
+          status: "error", ok: false, expectedCount: applied.length, checkedCount: 0, mismatchCount: 0, diffs: [], truncated: false,
+          error: { code: error.code || "VERIFICATION_FAILED", message: formatOfficeError(error) },
+        };
+      }
+    }
+    const itemResults = normalized.map((item) => ({
+      index: item.itemIndex, opId: item.opId, findText: item.findText, replaceText: item.replaceText,
+      matchedCount: item.matchedCount, replacedCount: item.targets.length,
+    }));
+    return {
+      host: "Word", batchId: `word-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      verifyAfterBatch: verify,
+      itemCount: normalized.length,
+      appliedItemCount: itemResults.filter((result) => result.replacedCount > 0).length,
+      replaced: applied.length > 0,
+      replacedCount: applied.length,
+      items: itemResults,
+      replacements: applied.map((record) => ({ itemIndex: record.itemIndex, opId: record.opId, beforePreview: previewText(record.beforeText, 160), after: record.replaceText })),
+      ...(verification ? { verification } : {}),
+      blocksOk: itemResults.every((result) => result.replacedCount > 0) && verification?.ok !== false,
+      warnings,
+      timings: { totalMs: Date.now() - started },
     };
   });
 }
@@ -5997,6 +6513,7 @@ async function executeCommand(command) {
   if (command.toolName === "word.add_comment_to_range") return wordAddCommentToRange(command.input);
   if (command.toolName === "word.find_text") return wordFindText(command.input);
   if (command.toolName === "word.replace_text_tracked") return wordReplaceTextTracked(command.input);
+  if (command.toolName === "word.replace_text_batch") return wordReplaceTextBatch(command.input);
   if (command.toolName === "word.read_comments") return wordReadComments(command.input);
   if (command.toolName === "word.read_revisions") return wordReadRevisions(command.input);
   if (command.toolName === "word.read_tables") return wordReadTables(command.input);

@@ -328,7 +328,7 @@ export const tools = [
     description: "Apply multiple WPS Spreadsheet write and format blocks with per-block results. Each block follows et.write_range size rules: a matrix larger than its address fails that block with ET_RANGE_SIZE_MISMATCH and writes nothing. The run stops at the first failed block unless continueOnError is true.",
     inputSchema: {
       type: "object",
-      properties: { sessionId: { type: "string" }, continueOnError: { type: "boolean" }, blocks: { type: "array", items: { type: "object", properties: { sheetName: { type: "string" }, address: { type: "string" }, values: matrixSchema, formulas: matrixSchema, formulaRanges: { type: "array", items: { type: "object", properties: { address: { type: "string" }, formulas: matrixSchema }, required: ["address", "formulas"], additionalProperties: false } }, numberFormats: matrixSchema, format: { type: "object", additionalProperties: true } }, required: ["address"], additionalProperties: false } } },
+      properties: { sessionId: { type: "string" }, continueOnError: { type: "boolean" }, verifyAfterBatch: { type: "boolean" }, blocks: { type: "array", items: { type: "object", properties: { sheetName: { type: "string" }, address: { type: "string" }, values: matrixSchema, formulas: matrixSchema, formulaRanges: { type: "array", items: { type: "object", properties: { address: { type: "string" }, formulas: matrixSchema }, required: ["address", "formulas"], additionalProperties: false } }, numberFormats: matrixSchema, format: { type: "object", additionalProperties: true } }, required: ["address"], additionalProperties: false } } },
       required: ["blocks"],
       additionalProperties: false,
     },
@@ -502,6 +502,37 @@ export const tools = [
       type: "object",
       properties: { sessionId: { type: "string" }, findText: { type: "string" }, replaceText: { type: "string" }, occurrence: { type: ["string", "number"] }, index: { type: "number" }, matchCase: { type: "boolean" }, matchWholeWord: { type: "boolean" } },
       required: ["findText", "replaceText"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "wpp.replace_text_batch",
+    description: "Replace multiple text targets in one WPS Writer batch. Every target is resolved before the first write (any failure means zero writes), targets are written in descending document order, and the visible document text is read back once at the end unless verifyAfterBatch=false.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" },
+        verifyAfterBatch: { type: "boolean" },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              opId: { type: "string" },
+              findText: { type: "string" },
+              replaceText: { type: "string" },
+              occurrence: { type: ["string", "number"] },
+              index: { type: "number" },
+              matchCase: { type: "boolean" },
+              matchWholeWord: { type: "boolean" },
+              maxResults: { type: "number" },
+            },
+            required: ["findText", "replaceText"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["items"],
       additionalProperties: false,
     },
   },

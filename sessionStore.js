@@ -18,6 +18,9 @@ export const config = {
   commandPumpGraceMs: num(process.env.WPS_CONNECTOR_COMMAND_PUMP_GRACE_MS, 5000),
   commandPumpStaleMs: num(process.env.WPS_CONNECTOR_COMMAND_PUMP_STALE_MS, 30000),
   sessionInFlightGraceMs: num(process.env.WPS_CONNECTOR_SESSION_IN_FLIGHT_GRACE_MS, 120000),
+  // Completed/failed command results are retained for late idempotent lookups, then pruned.
+  commandResultTtlMs: num(process.env.WPS_CONNECTOR_COMMAND_RESULT_TTL_MS, 600000),
+  maxRetainedCommands: num(process.env.WPS_CONNECTOR_MAX_RETAINED_COMMANDS, 500),
 };
 
 // ── 状态（放在工厂里，方便测试时隔离）───────────────────────────────────
@@ -25,7 +28,27 @@ export function createStore() {
   return {
     sessions: new Map(),
     commands: new Map(),
+    waiters: new Map(),
   };
+}
+
+/** Drop terminal commands that are no longer in flight, beyond TTL or count limits. */
+export function pruneCommands(store) {
+  const now = Date.now();
+  const referenced = new Set();
+  for (const session of store.sessions.values()) {
+    if (session.inFlightCommandId) referenced.add(session.inFlightCommandId);
+  }
+  const terminal = [...store.commands.values()]
+    .filter((command) => ['completed', 'failed', 'cancelled', 'timed_out'].includes(command.status) && !referenced.has(command.commandId))
+    .sort((a, b) => Date.parse(a.completedAt || a.timedOutAt || a.createdAt || 0) - Date.parse(b.completedAt || b.timedOutAt || b.createdAt || 0));
+  let kept = 0;
+  for (const command of terminal) {
+    const at = Date.parse(command.completedAt || command.lateResultAt || command.timedOutAt || command.createdAt || 0);
+    const expired = Number.isFinite(at) && now - at > config.commandResultTtlMs;
+    if (expired || kept >= config.maxRetainedCommands) store.commands.delete(command.commandId);
+    else kept += 1;
+  }
 }
 
 // ── 小工具 ──────────────────────────────────────────────────────────────
@@ -226,9 +249,47 @@ export function enqueueCommand(store, session, toolName, input) {
     status: 'queued',
     createdAt: nowIso(),
   };
+  pruneCommands(store);
   store.commands.set(commandId, command);
   session.queue.push(commandId);
+  // Wake one long-poll waiter registered by the add-in's /commands/next request.
+  const waiters = store.waiters?.get(session.sessionId);
+  if (waiters) for (const wake of [...waiters]) wake();
   return command;
+}
+
+/**
+ * Wait until a command becomes available for this session or waitMs elapses.
+ * Registers the waiter before re-checking the queue so an enqueue in between cannot be lost.
+ */
+export function waitForNextCommand(store, session, waitMs) {
+  const effective = Math.min(Math.max(Number(waitMs) || 0, 0), 25000);
+  if (!effective) return Promise.resolve(takeNextCommand(store, session));
+  return new Promise((resolve) => {
+    let done = false;
+    let timer = null;
+    const wake = () => {
+      if (done) return;
+      finish(takeNextCommand(store, session));
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      const set = store.waiters?.get(session.sessionId);
+      if (set) { set.delete(wake); if (!set.size) store.waiters.delete(session.sessionId); }
+    };
+    const finish = (taken) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      resolve(taken);
+    };
+    let set = store.waiters?.get(session.sessionId);
+    if (!set) { set = new Set(); store.waiters.set(session.sessionId, set); }
+    set.add(wake);
+    timer = setTimeout(() => finish({ command: null, waitTimedOut: true }), effective);
+    const taken = takeNextCommand(store, session);
+    if (taken.command || taken.busy) finish(taken);
+  });
 }
 
 /** 等加载项回传结果。超时按 COMMAND_TIMEOUT 抛出。 */
@@ -236,9 +297,17 @@ export function waitForCommand(command, timeoutMs = config.commandTimeoutMs) {
   return new Promise((resolve, reject) => {
     const effective = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : config.commandTimeoutMs;
     const timer = setTimeout(() => {
+      const phase = command.status === 'delivered' ? 'delivered' : 'queued';
       command.status = 'timed_out';
       command.timedOutAt = nowIso();
-      command.error = { code: 'COMMAND_TIMEOUT', message: `Command timed out after ${effective}ms.` };
+      command.timeoutPhase = phase;
+      command.error = {
+        code: 'COMMAND_TIMEOUT',
+        message: phase === 'delivered'
+          ? `Command was delivered but no result arrived within ${effective}ms; execution state is unknown and is not replayed.`
+          : `Command waited in the queue for ${effective}ms without being picked up.`,
+        details: { phase, commandId: command.commandId, replay: false },
+      };
       // 已派发的命令可能仍在宿主执行，必须等回传后才释放在途位。
       reject(command.error);
     }, effective);
@@ -469,7 +538,12 @@ export function takeNextCommand(store, session) {
 
 /** 加载项回传命令结果。 */
 export function completeCommand(store, command, body = {}) {
+  const late = command.status === 'timed_out';
   command.completedAt = nowIso();
+  if (late) {
+    command.lateResult = true;
+    command.lateResultAt = command.completedAt;
+  }
   const session = store.sessions.get(command.sessionId);
   if (session) {
     session.lastCommandCompletedAt = command.completedAt;

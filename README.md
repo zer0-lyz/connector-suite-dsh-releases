@@ -1,8 +1,8 @@
 # Connector Suite · DSH 插件形态
-
-> **发行仓库说明**：本仓库只包含发行包中的可读源码和资源，不含私有开发历史（开发仓库保持私有）。当前源码对应 **v0.2.8**，自该版本起适用个人非商业许可（见下方「许可 / License」与 [LICENSE](./LICENSE)）。
+> **发行仓库说明**：本仓库只包含发行包中的可读源码和资源，不含私有开发历史（开发仓库保持私有）。当前源码对应 **v0.3.0**，自该版本起适用个人非商业许可（见下方「许可 / License」与 [LICENSE](./LICENSE)）。
 >
-> 下载安装包：[v0.2.8](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.8) · [v0.2.4 历史测试包（MIT）](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.4)。v0.2.5 及更早版本依 MIT 发布，既有权利不受后续版本许可变更影响（历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)）。首次配置可能需要手动信任证书和加载项，请先在测试副本中使用。
+> 下载安装包：[v0.3.0](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.3.0) · [v0.2.4 历史测试包（MIT）](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.4)。v0.2.5 及更早版本依 MIT 发布，既有权利不受后续版本许可变更影响（历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)）。首次配置可能需要手动信任证书和加载项，请先在测试副本中使用。
+
 ## 许可 / License
 
 **个人非商业免费；企业或其他组织的内部使用、为客户提供服务时使用、商业分发须事先取得商业授权。**
@@ -155,17 +155,17 @@ curl -H "x-connector-token: <上一步返回的 token>" \
 
 ## 工具
 
-登记进 DSH 对话的文档工具共 176 个，按 `documentTools.js` 里的 `ALLOWED` 白名单放行，全部以 `connector_suite_` 前缀注册。白名单只收录两侧加载项里真的有 `command.toolName` 分支的能力：宣告了但没有处理器的工具一旦登记，DSH 里能调到、发到加载项必抛 `Unsupported command`，所以不放行。
+登记进 DSH 对话的文档工具共 177 个，按 `documentTools.js` 里的 `ALLOWED` 白名单放行，全部以 `connector_suite_` 前缀注册。白名单只收录两侧加载项里真的有 `command.toolName` 分支的能力：宣告了但没有处理器的工具一旦登记，DSH 里能调到、发到加载项必抛 `Unsupported command`，所以不放行。
 
 | 族 | 数量 | 例子 |
 |---|---|---|
 | `connector_suite_et_*` WPS 表格 | 25 | `connector_suite_et_read_range` `connector_suite_et_write_blocks` `connector_suite_et_format_range` |
 | `connector_suite_wpp_*` WPS 文字 | 90 | `connector_suite_wpp_read_document_text` `connector_suite_wpp_insert_text` `connector_suite_wpp_apply_style` |
 | `connector_suite_excel_*` Excel | 31 | `connector_suite_excel_read_range` `connector_suite_excel_write_blocks` `connector_suite_excel_format_range` |
-| `connector_suite_word_*` Word | 30 | `connector_suite_word_read_tables` `connector_suite_word_insert_text` `connector_suite_word_format_paragraphs` |
+| `connector_suite_word_*` Word | 31 | `connector_suite_word_read_tables` `connector_suite_word_insert_text` `connector_suite_word_format_paragraphs` |
 | `connector_suite_*` 插件自带 | 6 | `connector_suite_list_documents` `connector_suite_bind_document` |
 
-随包的两份工具定义（`assets/shared/toolSchemas.js` 134 条、`officeToolSchemas.js` 91 条，共 225 条）比白名单多 49 条，分两类，都不放行：
+随包的两份工具定义（`assets/shared/toolSchemas.js` 135 条、`officeToolSchemas.js` 92 条，共 227 条）比白名单多 50 条，分两类，都不放行：
 
 - **加载项没有实现**：表格格式模板的保存 / 列出 / 应用 / 删除（`wpp.*` 与 `word.*` 各 4 条）、`word.capture_table_format`、`wpp.apply_table_settings`。
 - **面板与同步编排**：`office.*` 25 条（项目 / 线程绑定、Excel↔Word 数据源与表同步、Agent 指令收发）和 `wps.*` 13 条（`wps.batch`、`wps.open_pane`、`wps.save_binding` 等）。这些由 DSH 侧发起，加载项面板不做入口。
@@ -197,12 +197,12 @@ curl -H "x-connector-token: <上一步返回的 token>" \
 | `setupTool.js` | 配置工具 |
 | `statusTool.js` | 状态查询工具 |
 | `bindTools.js` | 列文档 / 绑定 / 解绑工具 |
-| `documentTools.js` | 176 个文档工具的登记与撞名跳过 |
+| `documentTools.js` | 177 个文档工具的登记与撞名跳过 |
 | `paneRoutes.js` | 侧边栏面板接口 |
 | `client.js` | 侧边栏面板前端 |
 | `skills/` | 三个独立技能：`connector-suite-dsh` / `connector-suite-dsh-wps` / `connector-suite-dsh-office` |
-| `assets/shared/toolSchemas.js` | 134 条 WPS 工具定义（随包分发） |
-| `assets/shared/officeToolSchemas.js` | 91 条 Office 工具定义（随包分发） |
+| `assets/shared/toolSchemas.js` | 135 条 WPS 工具定义（随包分发） |
+| `assets/shared/officeToolSchemas.js` | 92 条 Office 工具定义（随包分发） |
 | `assets/office/manifest.xml` | Office 加载项清单模板 |
 | `assets/office-addin/` | Office 加载项任务窗格页面（`taskpane.html/js/css` 等） |
 
