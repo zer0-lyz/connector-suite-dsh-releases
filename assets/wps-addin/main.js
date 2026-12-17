@@ -7,7 +7,7 @@ function resolveWpsConnectorBridgeUrl() {
   }
   return origin;
 }
-const WPS_CONNECTOR_CLIENT_VERSION = "0.3.1";
+const WPS_CONNECTOR_CLIENT_VERSION = "0.3.2";
 const WPS_CONNECTOR_CLIENT_BUILD = "2026.12.10-dsh.1";
 const WPS_CONNECTOR_SELECTION_PREVIEW_CELL_LIMIT = 256;
 const WPS_CONNECTOR_ET_DISPLAY_TEXT_CELL_LIMIT = 256;
@@ -3378,15 +3378,35 @@ function wpsConnectorWppListParagraphs(input = {}) {
   const fastFieldNames = new Set(["index", "paragraphIndex", "paragraphCount", "text", "preview"]);
   const canFastPath = lightweight && fields && rangeMode !== "text" && !fieldsNeedRange && fields.every((field) => fastFieldNames.has(field));
   let fastPartTexts = null;
+  let fastPathReason = null;
   if (canFastPath) {
     try {
       const document = wpsConnectorApp().ActiveDocument;
       const content = document?.Content || document?.Range?.();
       const raw = String(wpsConnectorCall(content?.Text) || "");
-      const parts = raw.replace(/\x07/g, "").split("\r");
-      if (parts.length && parts[parts.length - 1] === "") parts.pop();
-      if (parts.length === count) fastPartTexts = parts.map((part) => wpsConnectorWppNormalizeRangeText(part));
-    } catch { fastPartTexts = null; }
+      // WPS counts paragraphs inside tables, while Content.Text interleaves \x07
+      // cell/row markers with \r. Try both the plain split and a marker-aware
+      // split that drops marker-only row-end fragments, and only accept a
+      // candidate whose paragraph count matches the host's Paragraphs.Count.
+      const base = raw.replace(/\r\n/g, "\r");
+      const flat = base.replace(/\x07/g, "").split("\r");
+      if (flat.length && flat[flat.length - 1] === "") flat.pop();
+      const markerAware = [];
+      for (const part of base.split("\r")) {
+        const stripped = part.replace(/\x07/g, "");
+        if (part !== "" && stripped === "") continue;
+        markerAware.push(stripped);
+      }
+      if (markerAware.length && markerAware[markerAware.length - 1] === "") markerAware.pop();
+      const candidates = [flat, markerAware];
+      for (const candidate of candidates) {
+        if (candidate.length === count) {
+          fastPartTexts = candidate.map((part) => wpsConnectorWppNormalizeRangeText(part));
+          break;
+        }
+      }
+      if (!fastPartTexts) fastPathReason = `split-count-mismatch:${candidates.map((c) => c.length).join("/")}!=${count}`;
+    } catch (error) { fastPartTexts = null; fastPathReason = `text-read-failed:${error.message || String(error)}`; }
   }
   const items = [];
   let lastIndex = startIndex - 1;
@@ -3431,7 +3451,7 @@ function wpsConnectorWppListParagraphs(input = {}) {
     }
   }
   const nextStartIndex = lastIndex < Math.min(count, endIndex) ? lastIndex + 1 : null;
-  return { host: "wpp", paragraphCount: count, count: items.length, startIndex, endIndex, maxCount, maxMs, elapsedMs: Date.now() - started, nextStartIndex, truncated: nextStartIndex !== null, stoppedByTimeout, lightweight, fastPath: Boolean(fastPartTexts), paragraphs: items };
+  return { host: "wpp", paragraphCount: count, count: items.length, startIndex, endIndex, maxCount, maxMs, elapsedMs: Date.now() - started, nextStartIndex, truncated: nextStartIndex !== null, stoppedByTimeout, lightweight, fastPath: Boolean(fastPartTexts), ...(fastPathReason ? { fastPathReason } : {}), paragraphs: items };
 }
 function wpsConnectorWppGetParagraphRange(input = {}) {
   const item = wpsConnectorWppParagraphItem(input.index);
@@ -3688,7 +3708,6 @@ function wpsConnectorWppReplaceTextBatch(input = {}) {
   const items = Array.isArray(input.items) ? input.items : [];
   if (!items.length) wpsConnectorFail("INVALID_ARGUMENT", "items is required and must contain at least one replacement.", { field: "items" });
   const modelBefore = wpsConnectorWppTextModel();
-  const contentStart = Number(modelBefore.contentStart || 0);
   const planned = [];
   // Preflight: resolve every target before the first write. Any failure means zero writes.
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
@@ -3742,19 +3761,26 @@ function wpsConnectorWppReplaceTextBatch(input = {}) {
   let verification = null;
   if (input.verifyAfterBatch !== false && applied.length) {
     try {
-      let expected = modelBefore.raw;
+      // Verify in normalized-text coordinates (the same coordinates targets
+      // are resolved in). Native offsets include \x07 cell/row markers and
+      // cannot be used directly as indices into a reconstructed plain string.
+      let expected = modelBefore.text;
       const inserted = [];
       for (const entry of applied) {
-        const s = entry.nativeStart - contentStart;
-        const e = entry.nativeEnd - contentStart;
+        const s = wpsConnectorWppNativeToNormalized(modelBefore, entry.nativeStart);
+        const e = wpsConnectorWppNativeToNormalized(modelBefore, entry.nativeEnd);
+        if (!Number.isFinite(s) || !Number.isFinite(e)) {
+          throw new Error(`Replacement offsets are not available: start=${s}, end=${e}`);
+        }
         if (s < 0 || e > expected.length || e < s) {
           throw new Error(`Replacement offsets out of document bounds: start=${s}, end=${e}, length=${expected.length}`);
         }
-        expected = expected.slice(0, s) + entry.replaceText + expected.slice(e);
-        inserted.push({ entry, s, originalLength: e - s });
+        const replacementText = wpsConnectorWppNormalizeRangeText(entry.replaceText);
+        expected = expected.slice(0, s) + replacementText + expected.slice(e);
+        inserted.push({ entry, s, originalLength: e - s, replacementText });
       }
       const modelAfter = wpsConnectorWppTextModel();
-      const actual = modelAfter.raw;
+      const actual = modelAfter.text;
       const diffs = [];
       if (expected !== actual) {
         let first = 0;
@@ -3773,13 +3799,13 @@ function wpsConnectorWppReplaceTextBatch(input = {}) {
       const itemOk = new Map();
       for (const record of ascending) {
         const finalStart = record.s + shift;
-        const finalText = actual.slice(finalStart, finalStart + record.entry.replaceText.length);
-        const ok = finalText === record.entry.replaceText;
+        const finalText = actual.slice(finalStart, finalStart + record.replacementText.length);
+        const ok = finalText === record.replacementText;
         if (!ok && diffs.length < 20) {
-          diffs.push({ field: "item", itemIndex: record.entry.itemIndex, opId: record.entry.opId, address: undefined, finalStart, expected: record.entry.replaceText, actual: finalText });
+          diffs.push({ field: "item", itemIndex: record.entry.itemIndex, opId: record.entry.opId, address: undefined, finalStart, expected: record.replacementText, actual: finalText });
         }
         itemOk.set(record.entry.itemIndex, (itemOk.get(record.entry.itemIndex) !== false) && ok);
-        shift += record.entry.replaceText.length - record.originalLength;
+        shift += record.replacementText.length - record.originalLength;
       }
       const expectedCount = items.length;
       const checkedCount = itemResults.filter((result) => result.replacedCount > 0 && itemOk.has(result.index)).length;
