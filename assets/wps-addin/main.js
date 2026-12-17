@@ -7,7 +7,7 @@ function resolveWpsConnectorBridgeUrl() {
   }
   return origin;
 }
-const WPS_CONNECTOR_CLIENT_VERSION = "0.3.2";
+const WPS_CONNECTOR_CLIENT_VERSION = "0.3.3";
 const WPS_CONNECTOR_CLIENT_BUILD = "2026.12.10-dsh.1";
 const WPS_CONNECTOR_SELECTION_PREVIEW_CELL_LIMIT = 256;
 const WPS_CONNECTOR_ET_DISPLAY_TEXT_CELL_LIMIT = 256;
@@ -3398,14 +3398,89 @@ function wpsConnectorWppListParagraphs(input = {}) {
         markerAware.push(stripped);
       }
       if (markerAware.length && markerAware[markerAware.length - 1] === "") markerAware.pop();
-      const candidates = [flat, markerAware];
+      // OMML equations split Content.Text at inner \r characters, but those
+      // breaks stay inside a single host paragraph. Exclude \r positions that
+      // fall inside document.OMaths ranges so the split matches Paragraphs.Count.
+      const mathCandidates = [];
+      const mathBreakCandidates = [];
+      const contentStart = Number(wpsConnectorSafeGet(content, "Start") || 0);
+      const normalized = wpsConnectorWppNormalizeRangeText(raw);
+      const mathProbe = wpsConnectorWppMathIntervals(document, contentStart, normalized);
+      const mathIntervals = Array.isArray(mathProbe?.intervals) ? mathProbe.intervals : null;
+      let mathReason = mathProbe?.reason || null;
+      if (mathIntervals) {
+        // A host OMath range may start or end on the paragraph mark rather
+        // than inside the formula. Those edge marks are real paragraph
+        // boundaries and must stay outside the merged math span.
+        const trimmedIntervals = mathIntervals.map(([rawStart, rawEnd]) => {
+          let start = rawStart;
+          let end = rawEnd;
+          while (start < end && normalized[start] === "\n") start += 1;
+          while (end > start && normalized[end - 1] === "\n") end -= 1;
+          return [start, end];
+        }).filter(([start, end]) => end > start);
+        const inMath = (position) => trimmedIntervals.some(([start, end]) => position >= start && position < end);
+        const merged = [];
+        let begin = 0;
+        for (let i = 0; i < normalized.length; i += 1) {
+          if (normalized[i] === "\n" && !inMath(i)) {
+            merged.push(normalized.slice(begin, i));
+            begin = i + 1;
+          }
+        }
+        merged.push(normalized.slice(begin));
+        if (merged.length && merged[merged.length - 1] === "") merged.pop();
+        mathCandidates.push(merged);
+      }
+      if (Array.isArray(mathProbe?.breaks) && mathProbe.breaks.length) {
+        const mathBreaks = new Set(mathProbe.breaks);
+        const mergedByFormulaText = [];
+        let begin = 0;
+        for (let i = 0; i < normalized.length; i += 1) {
+          if (normalized[i] === "\n" && !mathBreaks.has(i)) {
+            mergedByFormulaText.push(normalized.slice(begin, i));
+            begin = i + 1;
+          }
+        }
+        mergedByFormulaText.push(normalized.slice(begin));
+        if (mergedByFormulaText.length && mergedByFormulaText[mergedByFormulaText.length - 1] === "") mergedByFormulaText.pop();
+        mathBreakCandidates.push(mergedByFormulaText);
+      }
+      const candidates = [...mathBreakCandidates, ...mathCandidates, flat, markerAware];
+      const trailingEmptyCache = new Map();
       for (const candidate of candidates) {
         if (candidate.length === count) {
           fastPartTexts = candidate.map((part) => wpsConnectorWppNormalizeRangeText(part));
           break;
         }
+        // Content.Text ends at the last paragraph mark and omits trailing
+        // empty paragraphs, while Paragraphs.Count still includes them.
+        // Only accept the shorter candidate when the missing host paragraphs
+        // are provably empty at the end of the document.
+        const missing = count - candidate.length;
+        if (missing > 0 && missing <= 20) {
+          if (trailingEmptyCache.has(missing)) {
+            if (trailingEmptyCache.get(missing)) {
+              fastPartTexts = candidate.concat(Array(missing).fill("")).map((part) => wpsConnectorWppNormalizeRangeText(part));
+              break;
+            }
+            continue;
+          }
+          let trailingEmpty = true;
+          try {
+            for (let k = count - missing + 1; k <= count; k += 1) {
+              const trailingText = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(paragraphs.Item(k)?.Range?.Text) || "");
+              if (trailingText.trim() !== "") { trailingEmpty = false; break; }
+            }
+          } catch (error) { trailingEmpty = false; }
+          trailingEmptyCache.set(missing, trailingEmpty);
+          if (trailingEmpty) {
+            fastPartTexts = candidate.concat(Array(missing).fill("")).map((part) => wpsConnectorWppNormalizeRangeText(part));
+            break;
+          }
+        }
       }
-      if (!fastPartTexts) fastPathReason = `split-count-mismatch:${candidates.map((c) => c.length).join("/")}!=${count}`;
+      if (!fastPartTexts) fastPathReason = `split-count-mismatch:${candidates.map((c) => c.length).join("/")}!=${count}${mathReason ? `:${mathReason}` : ""}`;
     } catch (error) { fastPartTexts = null; fastPathReason = `text-read-failed:${error.message || String(error)}`; }
   }
   const items = [];
@@ -3685,6 +3760,59 @@ function wpsConnectorWppTextTargets(input = {}) {
   if (wanted > found.results.length) wpsConnectorFail("TEXT_NOT_FOUND", "Text occurrence not found: " + wanted, { query, occurrence: wanted, count: found.results.length });
   return { query, targets: [found.results[wanted - 1]] };
 }
+function wpsConnectorWppMathIntervals(document, contentStart, contentText = null) {
+  try {
+    const maths = document?.OMaths;
+    if (!maths) return { reason: "omaths-missing" };
+    const count = Number(wpsConnectorSafeGet(maths, "Count") || 0);
+    if (!count) return { reason: "omaths-count-0" };
+    if (count > 200) return { reason: `omaths-too-many:${count}` };
+    const intervals = [];
+    const breaks = [];
+    for (let i = 1; i <= count; i += 1) {
+      let math;
+      try { math = maths.Item(i); } catch (error) { return { reason: `omaths-item-failed:${i}:${error.message || String(error)}` }; }
+      const range = math?.Range;
+      const start = Number(wpsConnectorSafeGet(range, "Start"));
+      const end = Number(wpsConnectorSafeGet(range, "End"));
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return { reason: `omaths-range-invalid:${i}:${start}:${end}` };
+      // Native Range positions include field-code characters that never appear
+      // in Content.Text, so measure the normalized prefix instead of assuming
+      // that a native offset is also a text index.
+      const startText = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(document.Range(contentStart, start).Text));
+      const endText = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(document.Range(contentStart, end).Text));
+      const a = startText.length;
+      let b = endText.length;
+      if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return { reason: `omaths-prefix-invalid:${i}:${a}:${b}` };
+      // WPS OMath.Range can include the host paragraph mark. That break is a
+      // real paragraph boundary, not an internal formula line break.
+      while (b > a && endText[b - 1] === "\n") b -= 1;
+      intervals.push([a, b]);
+      if (typeof contentText === "string") {
+        const mathText = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(range.Text));
+        const leadingNewlines = (mathText.match(/^\n*/) || [""])[0].length;
+        const formulaText = mathText.slice(leadingNewlines).replace(/\n+$/, "");
+        if (formulaText) {
+          let offset = a + leadingNewlines;
+          if (contentText.slice(offset, offset + formulaText.length) !== formulaText) {
+            offset = -1;
+            for (let p = Math.max(0, a - 6); p <= Math.min(contentText.length, a + 6); p += 1) {
+              if (contentText.slice(p, p + formulaText.length) === formulaText) { offset = p; break; }
+            }
+          }
+          if (offset >= 0) {
+            for (let j = 0; j < formulaText.length; j += 1) {
+              if (formulaText[j] === "\n") breaks.push(offset + j);
+            }
+          }
+        }
+      }
+    }
+    return { intervals, breaks };
+  } catch (error) {
+    return { reason: `omaths-error:${error.message || String(error)}` };
+  }
+}
 function wpsConnectorWppReplacementTargets(input = {}) {
   const findText = String(input.findText || "");
   if (!findText) wpsConnectorFail("INVALID_ARGUMENT", "findText is required.", { field: "findText" });
@@ -3708,6 +3836,18 @@ function wpsConnectorWppReplaceTextBatch(input = {}) {
   const items = Array.isArray(input.items) ? input.items : [];
   if (!items.length) wpsConnectorFail("INVALID_ARGUMENT", "items is required and must contain at least one replacement.", { field: "items" });
   const modelBefore = wpsConnectorWppTextModel();
+  const contentStart = Number(wpsConnectorSafeGet(modelBefore.content, "Start") || 0);
+  // WPS exposes the pre-edit text in Content.Text while TrackRevisions is on.
+  // Pause tracking for the write and read-back window so verification checks
+  // the text the user will actually see, then restore the document setting.
+  let trackChangesTemporarilyDisabled = false;
+  try {
+    if (Boolean(wpsConnectorSafeGet(modelBefore.document, "TrackRevisions"))) {
+      modelBefore.document.TrackRevisions = false;
+      trackChangesTemporarilyDisabled = !Boolean(wpsConnectorSafeGet(modelBefore.document, "TrackRevisions"));
+    }
+  } catch {}
+  try {
   const planned = [];
   // Preflight: resolve every target before the first write. Any failure means zero writes.
   for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
@@ -3726,7 +3866,10 @@ function wpsConnectorWppReplaceTextBatch(input = {}) {
       if (!Number.isFinite(nativeStart) || !Number.isFinite(nativeEnd) || nativeEnd < nativeStart) {
         wpsConnectorFail("RANGE_MAPPING_DRIFT", "Target range has no usable native offsets.", { itemIndex, opId: item.opId, nativeStart, nativeEnd });
       }
-      planned.push({ itemIndex, opId: item.opId, item, findText, replaceText, target, resolved, nativeStart, nativeEnd });
+      // Capture the normalized text position before any write: native Range
+      // positions include field-code characters and shift after each edit.
+      const normalizedStart = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(modelBefore.document.Range(contentStart, nativeStart).Text)).length;
+      planned.push({ itemIndex, opId: item.opId, item, findText, replaceText, target, resolved, nativeStart, nativeEnd, normalizedStart });
     }
   }
   // Descending document order: earlier offsets stay valid while later ones are replaced.
@@ -3761,14 +3904,15 @@ function wpsConnectorWppReplaceTextBatch(input = {}) {
   let verification = null;
   if (input.verifyAfterBatch !== false && applied.length) {
     try {
-      // Verify in normalized-text coordinates (the same coordinates targets
-      // are resolved in). Native offsets include \x07 cell/row markers and
-      // cannot be used directly as indices into a reconstructed plain string.
+      // Verify in normalized-text coordinates. Native Range positions include
+      // field-code characters that never appear in Content.Text, so map each
+      // target through the normalized prefix text instead of assuming that a
+      // native offset is also an index into modelBefore.text.
       let expected = modelBefore.text;
       const inserted = [];
       for (const entry of applied) {
-        const s = wpsConnectorWppNativeToNormalized(modelBefore, entry.nativeStart);
-        const e = wpsConnectorWppNativeToNormalized(modelBefore, entry.nativeEnd);
+        const s = entry.normalizedStart;
+        const e = s + wpsConnectorWppNormalizeRangeText(entry.before).length;
         if (!Number.isFinite(s) || !Number.isFinite(e)) {
           throw new Error(`Replacement offsets are not available: start=${s}, end=${e}`);
         }
@@ -3828,6 +3972,7 @@ function wpsConnectorWppReplaceTextBatch(input = {}) {
   return {
     host: "wpp", batchId: `wpp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     verifyAfterBatch: input.verifyAfterBatch !== false,
+    trackChangesTemporarilyDisabled,
     itemCount: items.length, appliedItemCount,
     replaced: applied.length > 0, replacedCount: applied.length,
     items: itemResults, replacements,
@@ -3835,6 +3980,11 @@ function wpsConnectorWppReplaceTextBatch(input = {}) {
     blocksOk: itemResults.every((result) => result.replacedCount > 0) && verification?.ok !== false,
     timings: { totalMs: Date.now() - started },
   };
+  } finally {
+    if (trackChangesTemporarilyDisabled) {
+      try { modelBefore.document.TrackRevisions = true; } catch {}
+    }
+  }
 }
 function wpsConnectorWppSingleTextTarget(input, field) {
   const text = String(input[field] || "");
