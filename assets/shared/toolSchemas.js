@@ -462,7 +462,7 @@ export const tools = [
 
   {
     name: "wpp.list_paragraphs",
-    description: "List WPS Writer paragraphs with stable pagination, text previews, ranges, style metadata, and optional paragraph format summaries.",
+    description: "List WPS Writer paragraphs with stable pagination, text previews, ranges, style metadata, and optional paragraph format summaries. For text-only listings pass lightweight=true with fields such as [\"index\",\"text\",\"preview\"] to read the whole document text once instead of one host call per paragraph (fastPath=true in the result).",
     inputSchema: { type: "object", properties: { sessionId: { type: "string" }, start: { type: "number" }, end: { type: "number" }, startIndex: { type: "number" }, endIndex: { type: "number" }, rangeMode: { type: "string" }, maxCount: { type: "number" }, maxMs: { type: "number" }, lightweight: { type: "boolean" }, includeFormatSummary: { type: "boolean" }, fields: { type: "array", items: { type: "string" } } }, additionalProperties: false },
   },
   {
@@ -589,8 +589,8 @@ export const tools = [
   },
   {
     name: "wpp.read_paragraph_format",
-    description: "Read paragraph formatting from the current selection, explicit range, or paragraph indexes. Multi-paragraph reads return perParagraphFormats and mixedFields.",
-    inputSchema: { type: "object", properties: { sessionId: { type: "string" }, start: { type: "number" }, end: { type: "number" }, paragraphIndexes: { type: "array", items: { type: "number" } }, startParagraphIndex: { type: "number" }, endParagraphIndex: { type: "number" } }, additionalProperties: false },
+    description: "Read paragraph formatting from the current selection, explicit range, or paragraph indexes. Multi-paragraph reads return perParagraphFormats and mixedFields. Pass fields to read only the needed properties (for example [\"alignment\",\"firstLineIndent\"] or [\"font.size\",\"font.bold\"]), and includeText/includeStyle/includeRange/includeFont=false to skip unneeded reads; each paragraph then avoids scanning the whole document.",
+    inputSchema: { type: "object", properties: { sessionId: { type: "string" }, start: { type: "number" }, end: { type: "number" }, paragraphIndexes: { type: "array", items: { type: "number" } }, startParagraphIndex: { type: "number" }, endParagraphIndex: { type: "number" }, fields: { type: "array", items: { type: "string" } }, includeText: { type: "boolean" }, includeStyle: { type: "boolean" }, includeRange: { type: "boolean" }, includeFont: { type: "boolean" } }, additionalProperties: false },
   },
   {
     name: "wpp.apply_paragraph_format_by_indexes",

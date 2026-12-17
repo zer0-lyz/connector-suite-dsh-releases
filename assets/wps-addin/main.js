@@ -7,7 +7,7 @@ function resolveWpsConnectorBridgeUrl() {
   }
   return origin;
 }
-const WPS_CONNECTOR_CLIENT_VERSION = "0.3.0";
+const WPS_CONNECTOR_CLIENT_VERSION = "0.3.1";
 const WPS_CONNECTOR_CLIENT_BUILD = "2026.12.10-dsh.1";
 const WPS_CONNECTOR_SELECTION_PREVIEW_CELL_LIMIT = 256;
 const WPS_CONNECTOR_ET_DISPLAY_TEXT_CELL_LIMIT = 256;
@@ -2815,9 +2815,28 @@ function wpsConnectorWppReadTextFormat(input = {}) {
   const shading = wpsConnectorSafeGet(range, "Shading");
   return { host: "wpp", affectedRange: wpsConnectorWppRangeDetails(range), effectiveFormat: { fontName: wpsConnectorWppFontName(font), fontNameFarEast: wpsConnectorSafeGet(font, "NameFarEast"), fontNameAscii: wpsConnectorSafeGet(font, "NameAscii"), fontSize: wpsConnectorSafeGet(font, "Size"), bold: wpsConnectorBoolFormat(wpsConnectorSafeGet(font, "Bold")), italic: wpsConnectorBoolFormat(wpsConnectorSafeGet(font, "Italic")), underline: wpsConnectorUnderlineFormat(wpsConnectorSafeGet(font, "Underline")), color: wpsConnectorSafeGet(font, "Color"), highlightColor: wpsConnectorSafeGet(shading, "BackgroundPatternColor") } };
 }
-function wpsConnectorWppFontFormatSummary(range) {
+const WPS_CONNECTOR_WPP_PARAGRAPH_FORMAT_FIELDS = ["alignment", "lineSpacing", "lineSpacingRule", "lineSpacingValue", "lineSpacingRaw", "lineSpacingRuleRaw", "spaceBefore", "spaceAfter", "firstLineIndent", "leftIndent", "rightIndent", "keepWithNext", "pageBreakBefore"];
+const WPS_CONNECTOR_WPP_FONT_FORMAT_FIELDS = ["fontName", "fontNameFarEast", "fontNameAscii", "fontSize", "bold", "italic", "underline", "color"];
+function wpsConnectorWppFormatFieldSet(fields) {
+  const list = fields instanceof Set ? [...fields] : fields;
+  if (!Array.isArray(list) || !list.length) return null;
+  return new Set(list.map((field) => String(field)).map((field) => field.startsWith("font.") ? field.slice(5) : field));
+}
+function wpsConnectorWppFontFormatSummary(range, fields = null) {
+  const wanted = wpsConnectorWppFormatFieldSet(fields);
+  if (wanted && !WPS_CONNECTOR_WPP_FONT_FORMAT_FIELDS.some((field) => wanted.has(field))) return {};
+  const want = (name) => !wanted || wanted.has(name);
   const font = wpsConnectorSafeGet(range, "Font");
-  return { fontName: wpsConnectorWppFontName(font), fontNameFarEast: wpsConnectorSafeGet(font, "NameFarEast"), fontNameAscii: wpsConnectorSafeGet(font, "NameAscii"), fontSize: wpsConnectorSafeGet(font, "Size"), bold: wpsConnectorBoolFormat(wpsConnectorSafeGet(font, "Bold")), italic: wpsConnectorBoolFormat(wpsConnectorSafeGet(font, "Italic")), underline: wpsConnectorUnderlineFormat(wpsConnectorSafeGet(font, "Underline")), color: wpsConnectorSafeGet(font, "Color") };
+  const out = {};
+  if (want("fontName")) out.fontName = wpsConnectorWppFontName(font);
+  if (want("fontNameFarEast")) out.fontNameFarEast = wpsConnectorSafeGet(font, "NameFarEast");
+  if (want("fontNameAscii")) out.fontNameAscii = wpsConnectorSafeGet(font, "NameAscii");
+  if (want("fontSize")) out.fontSize = wpsConnectorSafeGet(font, "Size");
+  if (want("bold")) out.bold = wpsConnectorBoolFormat(wpsConnectorSafeGet(font, "Bold"));
+  if (want("italic")) out.italic = wpsConnectorBoolFormat(wpsConnectorSafeGet(font, "Italic"));
+  if (want("underline")) out.underline = wpsConnectorUnderlineFormat(wpsConnectorSafeGet(font, "Underline"));
+  if (want("color")) out.color = wpsConnectorSafeGet(font, "Color");
+  return out;
 }
 function wpsConnectorWppLineSpacingRule(value) {
   const map = { single: 0, one: 0, onehalf: 1, "1.5": 1, double: 2, atleast: 3, atLeast: 3, fixed: 4, exactly: 4, exact: 4, multiple: 5 };
@@ -2832,17 +2851,71 @@ function wpsConnectorWppLineSpacingSemantic(rule, raw) {
   if (numericRule === 3 && Number.isFinite(Number(raw))) return { lineSpacingRule: "atLeast", lineSpacingValue: Number(raw), lineSpacingRaw: raw, lineSpacingRuleRaw: rule };
   return { lineSpacingRule: names[numericRule] || rule, lineSpacingValue: raw, lineSpacingRaw: raw, lineSpacingRuleRaw: rule };
 }
-function wpsConnectorWppParagraphFormatSummary(range) {
+function wpsConnectorWppParagraphFormatSummary(range, fields = null) {
+  const wanted = wpsConnectorWppFormatFieldSet(fields);
+  const want = (name) => !wanted || wanted.has(name);
+  if (wanted && !WPS_CONNECTOR_WPP_PARAGRAPH_FORMAT_FIELDS.some((field) => wanted.has(field))) return {};
   const pf = wpsConnectorSafeGet(range, "ParagraphFormat");
-  const lineSpacing = wpsConnectorSafeGet(pf, "LineSpacing");
-  const lineSpacingRule = wpsConnectorSafeGet(pf, "LineSpacingRule");
-  return { alignment: wpsConnectorSafeGet(pf, "Alignment"), lineSpacing, ...wpsConnectorWppLineSpacingSemantic(lineSpacingRule, lineSpacing), spaceBefore: wpsConnectorSafeGet(pf, "SpaceBefore"), spaceAfter: wpsConnectorSafeGet(pf, "SpaceAfter"), firstLineIndent: wpsConnectorSafeGet(pf, "FirstLineIndent"), leftIndent: wpsConnectorSafeGet(pf, "LeftIndent"), rightIndent: wpsConnectorSafeGet(pf, "RightIndent"), keepWithNext: wpsConnectorBoolFormat(wpsConnectorSafeGet(pf, "KeepWithNext")), pageBreakBefore: wpsConnectorBoolFormat(wpsConnectorSafeGet(pf, "PageBreakBefore")) };
+  const out = {};
+  if (want("alignment")) out.alignment = wpsConnectorSafeGet(pf, "Alignment");
+  const spacingFields = ["lineSpacing", "lineSpacingRule", "lineSpacingValue", "lineSpacingRaw", "lineSpacingRuleRaw"];
+  if (!wanted || spacingFields.some((field) => wanted.has(field))) {
+    const lineSpacing = wpsConnectorSafeGet(pf, "LineSpacing");
+    const lineSpacingRule = wpsConnectorSafeGet(pf, "LineSpacingRule");
+    const semantic = wpsConnectorWppLineSpacingSemantic(lineSpacingRule, lineSpacing);
+    if (want("lineSpacing")) out.lineSpacing = lineSpacing;
+    if (want("lineSpacingRule")) out.lineSpacingRule = semantic.lineSpacingRule;
+    if (want("lineSpacingValue")) out.lineSpacingValue = semantic.lineSpacingValue;
+    if (want("lineSpacingRaw")) out.lineSpacingRaw = semantic.lineSpacingRaw;
+    if (want("lineSpacingRuleRaw")) out.lineSpacingRuleRaw = semantic.lineSpacingRuleRaw;
+  }
+  if (want("spaceBefore")) out.spaceBefore = wpsConnectorSafeGet(pf, "SpaceBefore");
+  if (want("spaceAfter")) out.spaceAfter = wpsConnectorSafeGet(pf, "SpaceAfter");
+  if (want("firstLineIndent")) out.firstLineIndent = wpsConnectorSafeGet(pf, "FirstLineIndent");
+  if (want("leftIndent")) out.leftIndent = wpsConnectorSafeGet(pf, "LeftIndent");
+  if (want("rightIndent")) out.rightIndent = wpsConnectorSafeGet(pf, "RightIndent");
+  if (want("keepWithNext")) out.keepWithNext = wpsConnectorBoolFormat(wpsConnectorSafeGet(pf, "KeepWithNext"));
+  if (want("pageBreakBefore")) out.pageBreakBefore = wpsConnectorBoolFormat(wpsConnectorSafeGet(pf, "PageBreakBefore"));
+  return out;
 }
-function wpsConnectorWppMergeParagraphFormats(items) {
-  const fields = ["alignment", "lineSpacing", "lineSpacingRule", "lineSpacingValue", "spaceBefore", "spaceAfter", "firstLineIndent", "leftIndent", "rightIndent", "keepWithNext", "pageBreakBefore"];
+function wpsConnectorWppParagraphLiteRange(range, model, paragraphIndex, text) {
+  const nativeStart = Number(wpsConnectorSafeGet(range, "Start"));
+  const nativeEnd = Number(wpsConnectorSafeGet(range, "End"));
+  const start = Number.isFinite(nativeStart) && model ? wpsConnectorWppNativeToNormalized(model, nativeStart) : null;
+  const end = Number.isFinite(nativeEnd) && model ? wpsConnectorWppNativeToNormalized(model, nativeEnd) : null;
+  let isInsideTable = false;
+  try { isInsideTable = Boolean(wpsConnectorMember(range, "Information", 12)); } catch {}
+  let tableIndex = null;
+  let cellRow = null;
+  let cellColumn = null;
+  try {
+    const cells = range.Cells;
+    if (Number(wpsConnectorSafeGet(cells, "Count") || 0)) {
+      const cell = cells.Item(1);
+      if (cell) { isInsideTable = true; cellRow = wpsConnectorSafeGet(cell, "RowIndex"); cellColumn = wpsConnectorSafeGet(cell, "ColumnIndex"); }
+    }
+  } catch {}
+  if (isInsideTable) {
+    try {
+      const tables = wpsConnectorApp().ActiveDocument?.Tables;
+      const tableCount = Number(wpsConnectorSafeGet(tables, "Count") || 0);
+      for (let i = 1; i <= tableCount; i += 1) {
+        const tr = tables.Item(i).Range;
+        const ts = Number(wpsConnectorSafeGet(tr, "Start"));
+        const te = Number(wpsConnectorSafeGet(tr, "End"));
+        if (Number.isFinite(nativeStart) && nativeStart >= ts && nativeStart <= te) { tableIndex = i; break; }
+      }
+    } catch {}
+  }
+  return { start, end, normalizedStart: start, normalizedEnd: end, nativeStart: Number.isFinite(nativeStart) ? nativeStart : null, nativeEnd: Number.isFinite(nativeEnd) ? nativeEnd : null, text, selectedText: text, length: text.length, paragraphIndex, isInsideTable, tableIndex, cellRow, cellColumn };
+}
+function wpsConnectorWppMergeParagraphFormats(items, fields = null) {
+  const allFields = ["alignment", "lineSpacing", "lineSpacingRule", "lineSpacingValue", "spaceBefore", "spaceAfter", "firstLineIndent", "leftIndent", "rightIndent", "keepWithNext", "pageBreakBefore"];
+  const wanted = wpsConnectorWppFormatFieldSet(fields);
   const effective = {};
   const mixedFields = [];
-  for (const field of fields) {
+  for (const field of allFields) {
+    if (wanted && !wanted.has(field)) continue;
     const values = items.map((item) => item.format?.[field]);
     const first = values[0];
     const mixed = values.some((value) => String(value) !== String(first));
@@ -2867,12 +2940,18 @@ function wpsConnectorWppParagraphIndexesFromInput(input = {}) {
   for (const index of indexes) if (index > count) wpsConnectorFail("PARAGRAPH_NOT_FOUND", "Paragraph not found: " + index, { index, paragraphCount: count });
   return { paragraphCount: count, indexes };
 }
-function wpsConnectorWppParagraphItemsFromRange(range) {
-  const details = wpsConnectorWppRangeDetails(range);
-  const nativeStart = Number(details.nativeStart);
-  const nativeEnd = Number(details.nativeEnd);
+function wpsConnectorWppParagraphItemsFromRange(range, options = {}) {
+  const model = options.model || wpsConnectorWppTextModel();
+  const nativeStart = Number(wpsConnectorSafeGet(range, "Start"));
+  const nativeEnd = Number(wpsConnectorSafeGet(range, "End"));
   const paragraphs = wpsConnectorWppParagraphs();
   const count = Number(wpsConnectorSafeGet(paragraphs, "Count") || 0);
+  const fields = options.fields || null;
+  const includeText = options.includeText !== false;
+  const includeStyle = options.includeStyle !== false;
+  const includeRange = options.includeRange !== false;
+  const formatRequested = options.formatRequested !== false;
+  const fontRequested = options.fontRequested !== false;
   const items = [];
   for (let i = 1; i <= count; i += 1) {
     let paragraphRange = null;
@@ -2880,12 +2959,30 @@ function wpsConnectorWppParagraphItemsFromRange(range) {
     const ps = Number(wpsConnectorSafeGet(paragraphRange, "Start"));
     const pe = Number(wpsConnectorSafeGet(paragraphRange, "End"));
     if (!Number.isFinite(ps) || !Number.isFinite(pe)) continue;
-    const overlaps = Number.isFinite(nativeStart) && Number.isFinite(nativeEnd) ? pe >= nativeStart && ps <= nativeEnd : i === details.paragraphIndex;
+    const overlaps = Number.isFinite(nativeStart) && Number.isFinite(nativeEnd) ? pe >= nativeStart && ps <= nativeEnd : false;
     if (!overlaps) continue;
-    const item = wpsConnectorWppParagraphItem(i);
-    items.push({ paragraphIndex: i, affectedRange: item.range, textPreview: item.preview, styleName: item.styleName, format: wpsConnectorWppParagraphFormatSummary(paragraphRange), font: wpsConnectorWppFontFormatSummary(paragraphRange) });
+    const rawText = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(paragraphRange?.Text));
+    const text = rawText.replace(new RegExp("\\n+$", "g"), "");
+    items.push({
+      paragraphIndex: i,
+      affectedRange: includeRange ? wpsConnectorWppParagraphLiteRange(paragraphRange, model, i, rawText) : null,
+      textPreview: includeText ? text.slice(0, 240) : "",
+      styleName: includeStyle ? String(wpsConnectorSafeGet(paragraphRange, "Style") || "") : "",
+      format: formatRequested ? wpsConnectorWppParagraphFormatSummary(paragraphRange, fields) : {},
+      font: fontRequested ? wpsConnectorWppFontFormatSummary(paragraphRange, fields) : {},
+    });
   }
-  return items.length ? items : [{ paragraphIndex: details.paragraphIndex, affectedRange: details, textPreview: details.text.slice(0, 240), styleName: String(wpsConnectorSafeGet(range, "Style") || ""), format: wpsConnectorWppParagraphFormatSummary(range), font: wpsConnectorWppFontFormatSummary(range) }];
+  if (items.length) return items;
+  const details = wpsConnectorWppRangeDetails(range);
+  const rawText = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(range?.Text));
+  return [{
+    paragraphIndex: details.paragraphIndex,
+    affectedRange: includeRange ? wpsConnectorWppParagraphLiteRange(range, model, details.paragraphIndex, rawText) : null,
+    textPreview: includeText ? details.text.slice(0, 240) : "",
+    styleName: includeStyle ? String(wpsConnectorSafeGet(range, "Style") || "") : "",
+    format: formatRequested ? wpsConnectorWppParagraphFormatSummary(range, fields) : {},
+    font: fontRequested ? wpsConnectorWppFontFormatSummary(range, fields) : {},
+  }];
 }
 function wpsConnectorWppApplyFontFormatToRange(range, format = {}) {
   const accepted = [];
@@ -2952,20 +3049,37 @@ function wpsConnectorWppApplyTextFormat(input = {}) {
   return { host: "wpp", applied: accepted.length > 0, affectedRange: readback.affectedRange, effectiveFormat: readback.effectiveFormat, hostAcceptedFields: accepted, hostRejectedFields: rejected };
 }
 function wpsConnectorWppReadParagraphFormat(input = {}) {
+  const started = Date.now();
   const indexed = wpsConnectorWppParagraphIndexesFromInput(input);
+  const fields = wpsConnectorWppFormatFieldSet(input.fields);
+  const includeText = input.includeText !== false;
+  const includeStyle = input.includeStyle !== false;
+  const includeRange = input.includeRange !== false;
+  const includeFont = input.includeFont !== false;
+  const formatRequested = !fields || WPS_CONNECTOR_WPP_PARAGRAPH_FORMAT_FIELDS.some((field) => fields.has(field));
+  const fontRequested = includeFont && (!fields || WPS_CONNECTOR_WPP_FONT_FORMAT_FIELDS.some((field) => fields.has(field)));
   let items = [];
   if (indexed.indexes.length) {
+    const model = wpsConnectorWppTextModel();
     items = indexed.indexes.map((paragraphIndex) => {
-      const item = wpsConnectorWppParagraphItem(paragraphIndex);
       const range = wpsConnectorWppParagraphRange(paragraphIndex).range;
-      return { paragraphIndex, affectedRange: item.range, textPreview: item.preview, styleName: item.styleName, format: wpsConnectorWppParagraphFormatSummary(range), font: wpsConnectorWppFontFormatSummary(range) };
+      const rawText = wpsConnectorWppNormalizeRangeText(wpsConnectorCall(range?.Text));
+      const text = rawText.replace(new RegExp("\\n+$", "g"), "");
+      return {
+        paragraphIndex,
+        affectedRange: includeRange ? wpsConnectorWppParagraphLiteRange(range, model, paragraphIndex, rawText) : null,
+        textPreview: includeText ? text.slice(0, 240) : "",
+        styleName: includeStyle ? String(wpsConnectorSafeGet(range, "Style") || "") : "",
+        format: formatRequested ? wpsConnectorWppParagraphFormatSummary(range, fields) : {},
+        font: fontRequested ? wpsConnectorWppFontFormatSummary(range, fields) : {},
+      };
     });
   } else {
     const range = wpsConnectorWppOptionalRange(input);
-    items = wpsConnectorWppParagraphItemsFromRange(range);
+    items = wpsConnectorWppParagraphItemsFromRange(range, { fields, includeText, includeStyle, includeRange, formatRequested, fontRequested });
   }
-  const merged = wpsConnectorWppMergeParagraphFormats(items);
-  return { host: "wpp", affectedRange: items[0]?.affectedRange || null, effectiveFormat: merged.effectiveFormat, mixedFields: merged.mixedFields, perParagraphFormats: items };
+  const merged = wpsConnectorWppMergeParagraphFormats(items, fields);
+  return { host: "wpp", affectedRange: items[0]?.affectedRange || null, effectiveFormat: merged.effectiveFormat, mixedFields: merged.mixedFields, perParagraphFormats: items, elapsedMs: Date.now() - started };
 }
 function wpsConnectorWppApplyParagraphFormatToRange(range, format = {}) {
   const accepted = [];
@@ -3261,13 +3375,33 @@ function wpsConnectorWppListParagraphs(input = {}) {
   const includeFormatSummary = input.includeFormatSummary !== false;
   const fields = Array.isArray(input.fields) && input.fields.length ? input.fields : null;
   const fieldsNeedRange = Boolean(fields && (fields.includes("range") || rangeMode === "text" || fields.includes("normalizedStart") || fields.includes("normalizedEnd") || fields.includes("nativeStart") || fields.includes("nativeEnd")));
+  const fastFieldNames = new Set(["index", "paragraphIndex", "paragraphCount", "text", "preview"]);
+  const canFastPath = lightweight && fields && rangeMode !== "text" && !fieldsNeedRange && fields.every((field) => fastFieldNames.has(field));
+  let fastPartTexts = null;
+  if (canFastPath) {
+    try {
+      const document = wpsConnectorApp().ActiveDocument;
+      const content = document?.Content || document?.Range?.();
+      const raw = String(wpsConnectorCall(content?.Text) || "");
+      const parts = raw.replace(/\x07/g, "").split("\r");
+      if (parts.length && parts[parts.length - 1] === "") parts.pop();
+      if (parts.length === count) fastPartTexts = parts.map((part) => wpsConnectorWppNormalizeRangeText(part));
+    } catch { fastPartTexts = null; }
+  }
   const items = [];
   let lastIndex = startIndex - 1;
   let stoppedByTimeout = false;
   for (let i = startIndex; i <= count && i <= endIndex && items.length < maxCount; i += 1) {
     if (Date.now() - started > maxMs) { stoppedByTimeout = true; break; }
     let full = null;
-    try { full = lightweight ? wpsConnectorWppParagraphLightItem(i, { fields, needRange: fieldsNeedRange }) : wpsConnectorWppParagraphItem(i); }
+    try {
+      if (fastPartTexts) {
+        const fastText = fastPartTexts[i - 1].replace(new RegExp("\\n+$", "g"), "");
+        full = { index: i, paragraphIndex: i, paragraphCount: count, text: fastText, preview: fastText.slice(0, 240), range: null, styleName: "" };
+      } else {
+        full = lightweight ? wpsConnectorWppParagraphLightItem(i, { fields, needRange: fieldsNeedRange }) : wpsConnectorWppParagraphItem(i);
+      }
+    }
     catch (error) { full = { index: i, paragraphIndex: i, paragraphCount: count, text: "", preview: "", range: null, styleName: "", error: { message: error.message || String(error) } }; }
     lastIndex = i;
     if (rangeMode === "text") {
@@ -3297,7 +3431,7 @@ function wpsConnectorWppListParagraphs(input = {}) {
     }
   }
   const nextStartIndex = lastIndex < Math.min(count, endIndex) ? lastIndex + 1 : null;
-  return { host: "wpp", paragraphCount: count, count: items.length, startIndex, endIndex, maxCount, maxMs, elapsedMs: Date.now() - started, nextStartIndex, truncated: nextStartIndex !== null, stoppedByTimeout, lightweight, paragraphs: items };
+  return { host: "wpp", paragraphCount: count, count: items.length, startIndex, endIndex, maxCount, maxMs, elapsedMs: Date.now() - started, nextStartIndex, truncated: nextStartIndex !== null, stoppedByTimeout, lightweight, fastPath: Boolean(fastPartTexts), paragraphs: items };
 }
 function wpsConnectorWppGetParagraphRange(input = {}) {
   const item = wpsConnectorWppParagraphItem(input.index);
