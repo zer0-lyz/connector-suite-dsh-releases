@@ -170,14 +170,14 @@ export const tools = [
     description: "Read a specific WPS Spreadsheet range.",
     inputSchema: {
       type: "object",
-      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, address: { type: "string" }, includeFormulas: { type: "boolean" }, includeFormats: { type: "boolean" }, includeCellFormats: { type: "boolean" }, includeDisplayText: { type: "boolean" }, formatMode: { type: "string", enum: ["full", "profile"] }, formatProfileHeaderRows: { type: "number" } },
+      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, address: { type: "string" }, includeFormulas: { type: "boolean" }, includeFormats: { type: "boolean" }, includeCellFormats: { type: "boolean" }, includeDisplayText: { type: "boolean" }, formatMode: { type: "string", enum: ["full", "profile"] }, formatProfileHeaderRows: { type: "number" }, chunkRows: { type: "number", description: "Read values in row chunks of this size instead of one whole-range read; use for very large ranges." }, maxCellCount: { type: "number", description: "Reject the read when the range exceeds this cell count." } },
       required: ["address"],
       additionalProperties: false,
     },
   },
   {
     name: "et.write_range",
-    description: "Write values to a WPS Spreadsheet range. The matrix must fit inside address: a matrix larger than the address region is rejected with ET_RANGE_SIZE_MISMATCH and nothing is written (WPS would silently drop the extra cells). A smaller matrix shrinks the region to the matrix size and the result reports the written address with addressResized true. numberFormats must match the written region exactly. Every matrix is checked before the first write.",
+    description: "Write values to a WPS Spreadsheet range. The matrix must fit inside address: a matrix larger than the address region is rejected with ET_RANGE_SIZE_MISMATCH and nothing is written (WPS would silently drop the extra cells). A smaller matrix shrinks the region to the matrix size and the result reports the written address with addressResized true. numberFormats must match the written region exactly. Every matrix is checked before the first write. Writing into cells that already hold non-empty content is refused with TARGET_RANGE_NOT_EMPTY unless overwriteConfirmed is true. Every write is read back: when the host silently ignores it (a protected sheet, for example) the call fails with SHEET_PROTECTED or WRITE_NOT_APPLIED instead of reporting success, and a read-back that cannot be performed returns verified false with verification.status unverified.",
     inputSchema: {
       type: "object",
       properties: {
@@ -189,6 +189,7 @@ export const tools = [
         formulaRanges: { type: "array", items: { type: "object", properties: { address: { type: "string" }, formulas: matrixSchema }, required: ["address", "formulas"], additionalProperties: false } },
         numberFormats: matrixSchema,
         treatLeadingEqualsAsFormula: { type: "boolean" },
+        overwriteConfirmed: { type: "boolean", description: "Set true to allow overwriting cells that already contain non-empty content." },
       },
       required: ["address"],
       additionalProperties: false,
@@ -239,10 +240,10 @@ export const tools = [
   },
   {
     name: "et.verify_range",
-    description: "Verify a WPS Spreadsheet range for common daily-use acceptance checks, currently including formula error cells.",
+    description: "Verify a WPS Spreadsheet range for common daily-use acceptance checks: formula error cells, plus optional expected value / expected formula comparison.",
     inputSchema: {
       type: "object",
-      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, address: { type: "string" }, checks: { type: "object", additionalProperties: true } },
+      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, address: { type: "string" }, checks: { type: "object", additionalProperties: true }, expectedValues: { type: "array", items: { type: "array" }, description: "Expected Value2 matrix; mismatches are reported and make ok false." }, expectedFormulas: { type: "array", items: { type: "array" }, description: "Expected formula matrix; blank cells mean do-not-touch and are skipped." } },
       required: ["address"],
       additionalProperties: false,
     },
@@ -315,20 +316,20 @@ export const tools = [
   },
   {
     name: "et.find_cells",
-    description: "Find cells in a WPS Spreadsheet used range by displayed text or value.",
+    description: "Find cells in a WPS Spreadsheet used range by displayed text or value. Pass address to limit the search to one range instead of the whole used range.",
     inputSchema: {
       type: "object",
-      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, query: { type: "string" }, matchCase: { type: "boolean" }, matchEntireCell: { type: "boolean" }, maxResults: { type: "number" } },
+      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, query: { type: "string" }, matchCase: { type: "boolean" }, matchEntireCell: { type: "boolean" }, maxResults: { type: "number" }, address: { type: "string", description: "Limit the search to this range instead of the used range." } },
       required: ["query"],
       additionalProperties: false,
     },
   },
   {
     name: "et.write_blocks",
-    description: "Apply multiple WPS Spreadsheet write and format blocks with per-block results. Each block follows et.write_range size rules: a matrix larger than its address fails that block with ET_RANGE_SIZE_MISMATCH and writes nothing. The run stops at the first failed block unless continueOnError is true.",
+    description: "Apply multiple WPS Spreadsheet write and format blocks with per-block results. Each block follows et.write_range size rules: a matrix larger than its address fails that block with ET_RANGE_SIZE_MISMATCH and writes nothing. The run stops at the first failed block unless continueOnError is true. A block that fails after its write step keeps the applied steps in its result. If any block would overwrite non-empty cells without confirmation, the whole batch writes nothing and returns preflightFailed true (pass overwriteConfirmed at the top level or on that block). Written blocks are read back: a block the host silently ignored is reported ok false with SHEET_PROTECTED, WRITE_NOT_APPLIED or WRITE_VERIFICATION_UNAVAILABLE.",
     inputSchema: {
       type: "object",
-      properties: { sessionId: { type: "string" }, continueOnError: { type: "boolean" }, verifyAfterBatch: { type: "boolean" }, blocks: { type: "array", items: { type: "object", properties: { sheetName: { type: "string" }, address: { type: "string" }, values: matrixSchema, formulas: matrixSchema, formulaRanges: { type: "array", items: { type: "object", properties: { address: { type: "string" }, formulas: matrixSchema }, required: ["address", "formulas"], additionalProperties: false } }, numberFormats: matrixSchema, format: { type: "object", additionalProperties: true } }, required: ["address"], additionalProperties: false } } },
+      properties: { sessionId: { type: "string" }, continueOnError: { type: "boolean" }, verifyAfterBatch: { type: "boolean" }, overwriteConfirmed: { type: "boolean", description: "Set true to allow every block in this batch to overwrite non-empty cells." }, blocks: { type: "array", items: { type: "object", properties: { sheetName: { type: "string" }, address: { type: "string" }, values: matrixSchema, formulas: matrixSchema, formulaRanges: { type: "array", items: { type: "object", properties: { address: { type: "string" }, formulas: matrixSchema }, required: ["address", "formulas"], additionalProperties: false } }, numberFormats: matrixSchema, treatLeadingEqualsAsFormula: { type: "boolean", description: "Set false to write leading-equals strings as text instead of formulas for this block." }, overwriteConfirmed: { type: "boolean", description: "Set true to allow this block to overwrite non-empty cells." }, format: { type: "object", additionalProperties: true } }, required: ["address"], additionalProperties: false } } },
       required: ["blocks"],
       additionalProperties: false,
     },
@@ -544,8 +545,8 @@ export const tools = [
 
   {
     name: "wpp.replace_paragraph",
-    description: "Replace one whole WPS Writer paragraph by one-based paragraph index without silently crossing into the next paragraph.",
-    inputSchema: { type: "object", properties: { sessionId: { type: "string" }, index: { type: "number" }, text: { type: "string" } }, required: ["index", "text"], additionalProperties: false },
+    description: "Replace one whole WPS Writer paragraph by one-based paragraph index without silently crossing into the next paragraph. Pass expectedText (the paragraph text you read earlier) to make the write refuse when the native paragraph no longer matches.",
+    inputSchema: { type: "object", properties: { sessionId: { type: "string" }, index: { type: "number" }, text: { type: "string" }, expectedText: { type: "string" } }, required: ["index", "text"], additionalProperties: false },
   },
   {
     name: "wpp.replace_current_paragraph",
@@ -594,8 +595,8 @@ export const tools = [
   },
   {
     name: "wpp.apply_paragraph_format_by_indexes",
-    description: "Apply paragraph formatting to one or more one-based WPS Writer paragraph indexes without relying on the current selection.",
-    inputSchema: { type: "object", properties: { sessionId: { type: "string" }, paragraphIndexes: { type: "array", items: { type: "number" } }, startParagraphIndex: { type: "number" }, endParagraphIndex: { type: "number" }, format: paragraphFormatSchema, font: fontFormatSchema, dryRun: { type: "boolean" }, fastPath: { type: "boolean" }, preview: { type: "boolean" }, summaryOnly: { type: "boolean" }, includeText: { type: "boolean" }, includeRanges: { type: "boolean" } }, additionalProperties: false },
+    description: "Apply paragraph formatting to one or more one-based WPS Writer paragraph indexes without relying on the current selection. Pass expectedTexts (index -> text you read earlier) to make the batch refuse with zero writes when a native paragraph no longer matches.",
+    inputSchema: { type: "object", properties: { sessionId: { type: "string" }, paragraphIndexes: { type: "array", items: { type: "number" } }, startParagraphIndex: { type: "number" }, endParagraphIndex: { type: "number" }, format: paragraphFormatSchema, font: fontFormatSchema, dryRun: { type: "boolean" }, fastPath: { type: "boolean" }, preview: { type: "boolean" }, summaryOnly: { type: "boolean" }, includeText: { type: "boolean" }, includeRanges: { type: "boolean" }, expectedTexts: { type: "object", additionalProperties: { type: "string" } } }, additionalProperties: false },
   },
   {
     name: "wpp.copy_paragraph_format",

@@ -11,9 +11,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 import {
   createStore, nowIso, queryBool, normalizeHost, documentKeyFor, publicSession,
-  registerSession, heartbeatSession, takeNextCommand, completeCommand,
+  registerSession, heartbeatSession, takeNextCommand, completeCommand, submitReceipt, reconcileLateReceipt,
   listSessions, commandDebugSummary, pruneOfflineSessions, reconcileSessions,
-  waitForNextCommand,
+  waitForNextCommand, requeueDispatchedCommand, recordPollMetric, pollMetricsSnapshot,
 } from './sessionStore.js';
 import {
   loadBindings, persistBindings, persistAgentProviderState, removeBinding,
@@ -291,6 +291,10 @@ export async function handleConnectorFetch(request, { admit, origin, dshContext 
   if (path === '/api/health' && method === 'GET') {
     return json(200, { ok: true, name: 'connector-suite-dsh', time: nowIso(), origin: origin ?? null });
   }
+  // 轮询测量：只有计数和唤醒延迟，不含任何会话或文档内容。
+  if (path === '/api/metrics/commands' && method === 'GET') {
+    return json(200, { ok: true, metrics: pollMetricsSnapshot(store) });
+  }
   if (path === '/api/handshake' && method === 'GET') {
     return json(200, { token: processToken, origin: origin ?? null });
   }
@@ -535,12 +539,23 @@ async function dispatch(request, url, path, method, dshContext) {
   if (nextCommand && method === 'GET') {
     const session = requireSession(nextCommand[1]);
     const waitMs = Math.min(Math.max(Number(url.searchParams.get('waitMs') || 0), 0), 25000);
+    const signal = request.signal || null;
+    recordPollMetric(store, 'nextRequests');
     let taken = takeNextCommand(store, session);
+    if (taken.busy) recordPollMetric(store, 'busy');
+    else if (taken.command) recordPollMetric(store, 'immediateCommand');
     if (!taken.command && !taken.busy && waitMs > 0) {
-      taken = await waitForNextCommand(store, session, waitMs);
+      taken = await waitForNextCommand(store, session, waitMs, { signal });
     }
+    // 客户端已断开：等待者立刻撤销，不派发任何命令。
+    if (taken.aborted) return json(200, { ok: true, command: null, aborted: true });
     if (taken.busy) return json(200, { ok: true, command: null, busy: true });
     if (!taken.command) return json(200, { ok: true, command: null, ...(taken.waitTimedOut ? { waited: true } : {}) });
+    // 命令已标记派发但响应一个字节都没写：客户端此刻已断开就必须放回队列，
+    // 否则它会悬到超时变 unknown 并一直占着写锁。
+    if (signal?.aborted && requeueDispatchedCommand(store, session, taken.command.commandId)) {
+      return json(200, { ok: true, command: null, aborted: true });
+    }
     return json(200, { ok: true, command: taken.command });
   }
 
@@ -549,8 +564,25 @@ async function dispatch(request, url, path, method, dshContext) {
     const command = store.commands.get(commandResult[1]);
     if (!command) throw { code: 'COMMAND_NOT_FOUND', message: `Command not found: ${commandResult[1]}` };
     const body = await readJson(request);
-    const status = completeCommand(store, command, body);
-    return json(200, { ok: true, commandId: command.commandId, status });
+    // 回执只认"同一份"：重送同一份直接返回已记账结论，不会让宿主把写操作再执行一遍。
+    const outcome = submitReceipt(store, command, body);
+    return json(200, {
+      ok: true,
+      commandId: command.commandId,
+      status: outcome.status,
+      duplicate: outcome.duplicate,
+      late: outcome.late,
+    });
+  }
+
+  // 迟到回执显式对账：unknown 命令的写锁只能从这里放。
+  const commandReconcile = /^\/api\/commands\/([^/]+)\/reconcile$/.exec(path);
+  if (commandReconcile && method === 'POST') {
+    const command = store.commands.get(commandReconcile[1]);
+    if (!command) throw { code: 'COMMAND_NOT_FOUND', message: `Command not found: ${commandReconcile[1]}` };
+    const body = await readJson(request);
+    const outcome = reconcileLateReceipt(store, command, body);
+    return json(200, { ok: true, commandId: command.commandId, ...outcome });
   }
 
   // ── 会话上下文与注销 ──
@@ -755,7 +787,15 @@ function createRequestListener(host, port, paneHandler = null, dshContext = null
         else headers.set(key, value);
       }
       const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
-      const request = new Request(url, { method: req.method, headers, body: hasBody ? req : undefined, duplex: 'half' });
+      // 响应没写完就断开 = 客户端走了。把它变成 signal，长轮询等待者才能立刻撤销。
+      const controller = new AbortController();
+      res.on('close', () => {
+        if (res.writableFinished) return;
+        try { controller.abort(); } catch { /* 忽略 */ }
+      });
+      const request = new Request(url, {
+        method: req.method, headers, body: hasBody ? req : undefined, duplex: 'half', signal: controller.signal,
+      });
       // 面板接口和加载项接口走两套逻辑：面板不要访问标识，加载项要。
       // 面板路径在 DSH 端口上叫 /api/connector/pane/…，固定端口上沿用同一个名字，
       // 这样面板换端口时只要换前缀，不用改路径。
@@ -763,9 +803,11 @@ function createRequestListener(host, port, paneHandler = null, dshContext = null
       const response = isPane
         ? await paneHandler(request)
         : await handleConnectorFetch(request, { origin: null, dshContext });
+      if (res.destroyed) return;
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(Buffer.from(await response.arrayBuffer()));
     } catch (error) {
+      if (res.destroyed) return;
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: String(error?.message || error), details: {} } }));
     }

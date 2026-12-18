@@ -19,6 +19,12 @@ export function statusForError(error) {
     'SESSION_BINDING_REQUIRED', 'PROJECT_BINDING_REQUIRED', 'SESSION_OFFLINE',
     'SESSION_WAITING_FOR_DOCUMENT', 'AMBIGUOUS_SESSION', 'AGENT_THREAD_BINDING_REQUIRED',
     'AGENT_TURN_ACTIVE', 'AGENT_DESKTOP_SYNC_REQUIRED',
+    // 幂等与回执冲突：请求本身没问题，是"这次调用不能当成新调用执行"。
+    'IDEMPOTENCY_CONFLICT', 'IDEMPOTENCY_RESULT_EVICTED',
+    'RECEIPT_CONFLICT', 'RECEIPT_NOT_ACCEPTED', 'RECEIPT_WITHOUT_DISPATCH',
+    'COMMAND_SESSION_MISMATCH', 'COMMAND_DOCUMENT_MISMATCH', 'COMMAND_TOOL_MISMATCH',
+    'RECONCILE_NOT_APPLICABLE', 'RECONCILE_ALREADY_DONE', 'RECONCILE_RECEIPT_NOT_FOUND',
+    'RECONCILE_SESSION_MISSING', 'RECONCILE_SESSION_MISMATCH', 'COMMAND_ABANDONED',
   ].includes(code) || code.endsWith('_REFUSED')) return 409;
   if (code === 'INVALID_ARGUMENT' || code === 'INVALID_ADDRESS' || code === 'ET_RANGE_SIZE_MISMATCH') return 400;
   if (code.endsWith('_NOT_FOUND') || code === 'AGENT_TURN_NOT_FOUND') return 404;
@@ -26,6 +32,17 @@ export function statusForError(error) {
   if (code === 'COMMAND_TIMEOUT') return 504;
   if (code === 'TABLE_SYNC_CANCELLED') return 409;
   return 500;
+}
+
+/**
+ * 幂等键的授权域。同一个请求号在不同授权域里不是同一次调用：
+ * 面板直连、对话工具、DeepSeek 对话入口必须各算各的，否则跨入口重放会被误当成同一次调用而静默吞掉。
+ */
+function bindingAuthScope(session) {
+  const binding = session?.binding || {};
+  const anchor = binding.bindingId || binding.projectPath || binding.projectId
+    || binding.threadId || binding.conversationId || session.sessionId;
+  return `binding:${anchor}`;
 }
 
 const candidateBrief = (session) => ({
@@ -212,7 +229,10 @@ export async function dispatchToSession(store, toolName, input = {}, { requireBi
       },
     };
   }
-  const command = enqueueCommand(store, session, toolName, input);
+  // 授权域跟着入口走：需要绑定校验的走绑定域，面板直连走 pane 域。
+  const command = enqueueCommand(store, session, toolName, input, {
+    authScope: requireBinding ? bindingAuthScope(session) : 'pane',
+  });
   const result = await waitForCommand(command);
   return { commandId: command.commandId, sessionId: session.sessionId, ...result };
 }
@@ -252,7 +272,9 @@ export async function dispatchToAgentSession(store, toolName, input = {}, identi
   }
   const session = matches[0];
   const safeInput = Object.fromEntries(Object.entries(input).filter(([key]) => !AGENT_ROUTING_KEYS.has(key)));
-  const command = enqueueCommand(store, session, toolName, { ...safeInput, sessionId: session.sessionId, threadId: trustedThreadId });
+  const command = enqueueCommand(store, session, toolName, { ...safeInput, sessionId: session.sessionId, threadId: trustedThreadId }, {
+    authScope: `agent:${trustedThreadId}`,
+  });
   const result = await waitForCommand(command);
   return { commandId: command.commandId, sessionId: session.sessionId, ...result };
 }
@@ -315,7 +337,9 @@ export async function deepseekTool(store, body = {}) {
   }
   const session = matches[0];
   assertSessionHost(session, expectedHost, toolName);
-  const command = enqueueCommand(store, session, toolName, { ...body.input, sessionId: session.sessionId, threadId });
+  const command = enqueueCommand(store, session, toolName, { ...body.input, sessionId: session.sessionId, threadId }, {
+    authScope: `deepseek:${threadId}`,
+  });
   const result = await waitForCommand(command);
   return { commandId: command.commandId, sessionId: session.sessionId, ...result };
 }

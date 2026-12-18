@@ -94,7 +94,10 @@ async function callTool(toolName, input, exec, runner, ctx) {
   const safeInput = { ...(input || {}) };
   for (const field of ROUTING_FIELDS) delete safeInput[field];
   const result = await runner(toolName, safeInput, { identity: await resolveThreadIdentity(ctx, threadIdOf(exec)) });
-  if (result?.ok === false) {
+  // verify_range uses ok for the verification verdict, not execution status.
+  const verificationVerdict = toolName === 'et.verify_range'
+    && !result?.error && result?.checks && typeof result.formulaErrorCount === 'number';
+  if (result?.ok === false && !verificationVerdict) {
     throw new Error(result.error?.message || `${toolName} 执行失败`);
   }
   return result;
