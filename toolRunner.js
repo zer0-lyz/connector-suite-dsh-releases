@@ -2,7 +2,7 @@
 // 选会话的规则与错误码和旧 bridge 完全一致，这样旧插件和加载项的行为不会变。
 import {
   config, enqueueCommand, waitForCommand, expectedHostForTool,
-  pruneOfflineSessions, publicSession,
+  pruneOfflineSessions, publicSession, canonicalDocumentKey, documentKeyFor, reconcileLateReceipt,
 } from './sessionStore.js';
 import {
   bindingMatches, crossThreadSessionAccessAllowed, findBindingForSession,
@@ -256,18 +256,19 @@ export async function dispatchToAgentSession(store, toolName, input = {}, identi
   const expectedHost = expectedHostForTool(toolName);
   if (!expectedHost) throw { code: 'HOST_UNSUPPORTED', message: `Unsupported agent tool: ${toolName}` };
   pruneOfflineSessions(store);
-  const candidates = [...store.sessions.values()].filter((session) =>
-    session.status === 'online'
-    && String(session.host || '').startsWith(expectedHost)
+  const bound = [...store.sessions.values()].filter((session) =>
+    String(session.host || '').startsWith(expectedHost)
     && deepseekBindingStatus(store, session, identity) === 'this-thread');
+  const candidates = bound.filter((session) => session.status === 'online');
   const matches = input.sessionId
     ? candidates.filter((session) => session.sessionId === input.sessionId)
     : candidates;
   if (matches.length !== 1) {
+    const offline = bound.filter((session) => session.status !== 'online' && (!input.sessionId || session.sessionId === input.sessionId));
     throw {
-      code: matches.length ? 'AMBIGUOUS_SESSION' : 'DEEPSEEK_BOUND_SESSION_NOT_FOUND',
-      message: matches.length ? '多个文档绑定了当前对话，请指定文档。' : '没有找到绑定当前 DeepSeek 对话的在线文档。',
-      details: { count: matches.length },
+      code: matches.length ? 'AMBIGUOUS_SESSION' : offline.length ? 'SESSION_OFFLINE' : 'DEEPSEEK_BOUND_SESSION_NOT_FOUND',
+      message: matches.length ? '多个文档绑定了当前对话，请指定文档。' : offline.length ? '绑定到当前对话的文档会话已离线，请重新打开连接器。' : '没有找到绑定当前 DeepSeek 对话的文档。',
+      details: { count: matches.length, ...(offline.length ? { offlineSessions: offline.map((session) => ({ sessionId: session.sessionId, lastSeenAt: session.lastSeenAt || null })) } : {}) },
     };
   }
   const session = matches[0];
@@ -279,11 +280,43 @@ export async function dispatchToAgentSession(store, toolName, input = {}, identi
   return { commandId: command.commandId, sessionId: session.sessionId, ...result };
 }
 
+// Only commands dispatched by this exact agent thread and still bound to it are visible.
+export function agentCommands(store, identity) {
+  if (!identity?.threadId || !identity?.projectId) return [];
+  return [...store.commands.values()].filter((command) => {
+    const session = store.sessions.get(command.sessionId);
+    return command.authScope === `agent:${identity.threadId}` && session
+      && deepseekBindingStatus(store, session, identity) === 'this-thread';
+  });
+}
+
+export function reconcileAgentCommand(store, identity, args = {}) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)
+    || typeof args.commandId !== 'string' || !args.commandId.trim()
+    || !['accept', 'abandon'].includes(args.decision)
+    || args.confirmed !== true
+    || (args.decision === 'accept' && (typeof args.digest !== 'string' || !args.digest.trim()))
+    || (args.decision === 'abandon' && (typeof args.reason !== 'string' || !args.reason.trim() || args.confirmedStopped !== true))) {
+    throw { code: 'INVALID_ARGUMENT', message: '须提供命令号、decision、confirmed=true；accept 须指定回执 digest，abandon 须说明原因。' };
+  }
+  const command = agentCommands(store, identity).find((item) => item.commandId === args.commandId);
+  if (!command) throw { code: 'COMMAND_NOT_FOUND', message: '没有找到当前对话可访问的命令。' };
+  if (args.decision === 'accept') {
+    const session = store.sessions.get(command.sessionId);
+    const target = canonicalDocumentKey(command.target?.documentKey || '');
+    const current = canonicalDocumentKey(documentKeyFor(session));
+    if (!target || !current || target !== current) {
+      throw { code: 'RECONCILE_SESSION_MISMATCH', message: '无法确认原命令与当前会话指向同一文档，写锁保持不变。' };
+    }
+  }
+  return { commandId: command.commandId, ...reconcileLateReceipt(store, command, { decision: args.decision, digest: args.digest, reason: args.reason, confirmedStopped: args.confirmedStopped }) };
+}
+
 // ── DeepSeek 对话入口 ───────────────────────────────────────────────────
 /** DSH 对话能调用的工具白名单（与旧 bridge 一致）。 */
 export const DEEPSEEK_ALLOWED_TOOLS = new Set([
-  'et.read_selection', 'et.list_worksheets', 'et.read_range', 'et.write_range',
-  'et.write_blocks', 'et.format_range', 'et.verify_range', 'et.save_workbook',
+  'et.read_selection', 'et.list_worksheets', 'et.read_range', 'et.read_used_range', 'et.write_range',
+  'et.write_blocks', 'et.format_range', 'et.format_range_batch', 'et.verify_range', 'et.save_workbook',
   'wpp.read_selection', 'wpp.read_document_text', 'wpp.find_text', 'wpp.replace_text',
   'wpp.read_table', 'wpp.write_table_cell', 'wpp.save_document',
 ]);

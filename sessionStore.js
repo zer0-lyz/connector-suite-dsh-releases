@@ -1,7 +1,7 @@
 // 会话与命令队列。
 // 这是 DSH 与文档加载项之间的中间层：
 //   DSH 调用工具 → 命令入队 → 加载项轮询取走 → 加载项在文档里执行 → 回传结果 → DSH 拿到结果
-// 字段名与旧 bridge 保持一致，这样加载项不需要改代码就能继续工作。
+// 命令派发要求加载项声明 execution-id-v1 回执协议。
 import { createHash, randomUUID } from 'node:crypto';
 
 // ── 可调参数（都可用环境变量覆盖，与旧 bridge 同名）──────────────────────
@@ -254,6 +254,13 @@ function protocolError(code, message, details = {}, status = 409) {
   return { code, status, message, details };
 }
 
+const COMMAND_PROTOCOL = 'execution-id-v1';
+function unsupportedCommandProtocol(session) {
+  return protocolError('COMMAND_PROTOCOL_UNSUPPORTED', '加载项尚未声明支持新版命令回执协议，请刷新或重新打开加载项后重试；命令未派发。', {
+    sessionId: session.sessionId, required: COMMAND_PROTOCOL, actual: session.commandProtocol || null, dispatched: false,
+  });
+}
+
 /**
  * 稳定序列化：键排序、丢弃 undefined/函数/符号、环检测。
  * 同样的请求无论 JSON 键顺序如何，都必须算出同一个摘要，否则重试会被误判成"不同载荷"。
@@ -369,8 +376,8 @@ function settledOutcome(command) {
         : { resolve: false, error: reconciled.error || command.error || protocolError('COMMAND_FAILED', 'Command failed.', { commandId: command.commandId }) };
     }
     if (reconciled && reconciled.decision === 'abandon') {
-      // 对账结论是"宿主确认没执行"：明确告诉后来者这次写入没有发生，不要重放。
-      return { resolve: false, error: protocolError('COMMAND_ABANDONED', '该命令已确认未被宿主执行。', {
+      // 人工确认执行已停止并不证明它从未执行；不得报告未执行。
+      return { resolve: false, error: protocolError('COMMAND_ABANDONED', '人工对账已释放写锁，原命令是否执行仍未知；不会重放。', {
         commandId: command.commandId, reason: reconciled.reason, replay: false,
       }) };
     }
@@ -412,10 +419,11 @@ function expireCommand(command, effective) {
     command.status = COMMAND_STATUS.UNKNOWN;
     command.timedOutAt = nowIso();
     command.timeoutPhase = 'dispatched';
+    const hint = 'WPS 被切到别的标签页或窗口最小化时，加载项轮询会暂停，命令会卡在已派发；请切回该文档所在标签页等待回执，不要重复提交同一写入。确认长时间无响应后，请用 connector_suite_status 查看回执，并在你明确确认后使用 connector_suite_reconcile_command 对账（对账不会重放命令）。';
     command.error = {
       code: 'COMMAND_TIMEOUT',
-      message: `命令已派发但 ${effective}ms 内没有回执；执行状态未知，写锁保持，不会重放。`,
-      details: { phase: 'dispatched', commandId: command.commandId, replay: false, status: COMMAND_STATUS.UNKNOWN, writeLockRetained: true },
+      message: `命令已派发但 ${effective}ms 内没有回执；执行状态未知，写锁保持，不会重放。${hint}`,
+      details: { phase: 'dispatched', commandId: command.commandId, replay: false, status: COMMAND_STATUS.UNKNOWN, writeLockRetained: true, hint },
     };
   } else {
     return;
@@ -435,8 +443,8 @@ export function sessionInFlightCommand(store, session, options = {}) {
   const command = store.commands.get(commandId);
   if (!command || !commandHoldsWriteLock(command)) return null;
   if (command.status === COMMAND_STATUS.UNKNOWN) return command;
-  const startedAt = Date.parse(command.deliveredAt || command.createdAt || 0);
-  if (!options.ignoreGrace && (!startedAt || Date.now() - startedAt > config.sessionInFlightGraceMs)) return null;
+  const lastActivity = Date.parse(command.lastHeartbeatAt || command.deliveredAt || command.createdAt || 0);
+  if (!options.ignoreGrace && (!lastActivity || Date.now() - lastActivity > config.sessionInFlightGraceMs)) return null;
   return command;
 }
 
@@ -491,6 +499,7 @@ export function publicSession(store, session) {
     activeContext: session.activeContext,
     operationScope: session.operationScope || { mode: 'document' },
     capabilities: session.capabilities,
+    commandProtocol: session.commandProtocol || '',
     clientVersion: session.clientVersion || '',
     clientBuild: session.clientBuild || '',
     binding: session.binding,
@@ -576,7 +585,10 @@ export function enqueueCommand(store, session, toolName, input = {}, options = {
     if (!authScope) {
       throw protocolError('INVALID_ARGUMENT', '带 requestId 的请求必须同时提供授权域（authScope），否则幂等键无法绑定授权范围。', { requestId }, 400);
     }
-    digest = canonicalRequestDigest(payload);
+    // sessionId selects a replaceable channel, not the operation. The stable
+    // host/document identity is already included in scopeKey below.
+    const { sessionId: _sessionSelector, ...operationPayload } = payload;
+    digest = canonicalRequestDigest(operationPayload);
     const identity = {
       authScope,
       sessionId: session.sessionId,
@@ -585,10 +597,12 @@ export function enqueueCommand(store, session, toolName, input = {}, options = {
       requestId,
     };
     key = buildIdempotencyKey({ ...identity, digest });
-    scopeKey = buildIdempotencyScopeKey(identity);
+    // The request ID is scoped to the stable document, not a replaceable session
+    // or tool name. Reuse with a different operation must be a conflict.
+    scopeKey = canonicalRequestDigest({ authScope, host: session.host, documentKey: identity.documentKey, requestId });
     const record = dedupeMap(store).get(scopeKey);
     if (record) {
-      if (record.digest !== digest) {
+      if (record.digest !== digest || record.toolName !== toolName) {
         throw protocolError('IDEMPOTENCY_CONFLICT', '同一个请求号已经用于另一份不同的参数；为避免重复写入，已拒绝本次调用。', {
           requestId, toolName, sessionId: identity.sessionId, documentKey: identity.documentKey,
         });
@@ -603,12 +617,24 @@ export function enqueueCommand(store, session, toolName, input = {}, options = {
       return existing;
     }
   }
+  if (session.commandProtocol !== COMMAND_PROTOCOL) throw unsupportedCommandProtocol(session);
+  const targetKey = canonicalDocumentKey(documentKeyFor(session));
+  const blocked = [...store.commands.values()].find((item) => item.status === COMMAND_STATUS.UNKNOWN
+    && commandHoldsWriteLock(item) && item.target?.host === session.host
+    && item.target?.documentKey && item.target.documentKey === targetKey);
+  if (blocked) throw protocolError('COMMAND_OUTCOME_UNKNOWN', '该文档有执行结果未知的命令，写锁保持；请先安全对账。', {
+    commandId: blocked.commandId, sessionId: blocked.sessionId, documentKey: targetKey,
+    toolName: blocked.toolName, dispatchedAt: blocked.deliveredAt || null,
+    lockAgeMs: blocked.deliveredAt ? Math.max(0, Date.now() - Date.parse(blocked.deliveredAt)) : null,
+    recovery: '使用 connector_suite_status 查看迟到回执，通过 connector_suite_reconcile_command 安全对账；不要重放原命令。', replay: false,
+  });
   const commandId = randomUUID();
   const target = commandTarget(session);
   const command = {
     commandId,
     sessionId: session.sessionId,
     toolName,
+    authScope,
     // 目标身份放在最后覆盖：调用方不能通过参数把命令指向别的文档。
     input: { ...commandInputWithScope(session, toolName, payload), __wpsConnectorTarget: target },
     status: COMMAND_STATUS.QUEUED,
@@ -628,6 +654,7 @@ export function enqueueCommand(store, session, toolName, input = {}, options = {
       key: scopeKey,
       idempotencyKey: key,
       digest,
+      toolName,
       commandId,
       createdAt: command.createdAt,
       bytes: Buffer.byteLength(JSON.stringify({ key: scopeKey, idempotencyKey: key, digest, commandId, createdAt: command.createdAt }), 'utf8'),
@@ -734,7 +761,18 @@ export function waitForCommand(command, timeoutMs = config.commandTimeoutMs) {
       return;
     }
     const waiter = { resolve, reject, timer: null };
-    waiter.timer = setTimeout(() => expireCommand(command, effective), effective);
+    const checkDeadline = () => {
+      if (command.status === COMMAND_STATUS.DISPATCHED) {
+        const lastActivity = Date.parse(command.lastHeartbeatAt || command.deliveredAt || 0);
+        const remaining = effective - (Date.now() - lastActivity);
+        if (Number.isFinite(lastActivity) && remaining > 0) {
+          waiter.timer = setTimeout(checkDeadline, remaining);
+          return;
+        }
+      }
+      expireCommand(command, effective);
+    };
+    waiter.timer = setTimeout(checkDeadline, effective);
     if (!Array.isArray(command.waiters)) command.waiters = [];
     command.waiters.push(waiter);
   });
@@ -787,6 +825,14 @@ export function commandDebugSummary(store) {
 export function registerSession(store, body = {}, options = {}) {
   const sessionId = body.sessionId || randomUUID();
   const previous = store.sessions.get(sessionId);
+  if (previous && sessionInFlightCommand(store, previous, { ignoreGrace: true })) {
+    const nextHost = body.host ? normalizeHost(body.host) : previous.host;
+    const nextKey = canonicalDocumentKey(body.documentKey || body.documentIdentity?.fullPath
+      || body.documentIdentity?.url || previous.documentKey);
+    if (nextHost !== previous.host || nextKey !== canonicalDocumentKey(documentKeyFor(previous))) {
+      throw protocolError('SESSION_IDENTITY_LOCKED', '会话存在未完成命令，不能切换宿主或文档。', { sessionId });
+    }
+  }
   const session = {
     sessionId,
     host: normalizeHost(body.host),
@@ -800,6 +846,7 @@ export function registerSession(store, body = {}, options = {}) {
     activeContext: body.activeContext || null,
     operationScope: previous?.operationScope || { mode: 'document' },
     capabilities: body.capabilities || [],
+    commandProtocol: body.commandProtocol === COMMAND_PROTOCOL ? COMMAND_PROTOCOL : '',
     clientVersion: body.clientVersion || previous?.clientVersion || '',
     clientBuild: body.clientBuild || previous?.clientBuild || '',
     queue: previous?.queue || [],
@@ -813,7 +860,8 @@ export function registerSession(store, body = {}, options = {}) {
   if (!session.documentKey) session.documentKey = documentKeyFor(session);
   if (session.documentKey && !options.preserveOtherSessions) {
     for (const [existingId, existing] of store.sessions.entries()) {
-      if (existingId !== sessionId && existing.host === session.host && existing.documentKey === session.documentKey) {
+      if (existingId !== sessionId && existing.host === session.host && existing.documentKey === session.documentKey
+        && !sessionInFlightCommand(store, existing, { ignoreGrace: true })) {
         store.sessions.delete(existingId);
       }
     }
@@ -824,11 +872,20 @@ export function registerSession(store, body = {}, options = {}) {
 
 /** 加载项心跳：刷新在线状态和当前选区等上下文。 */
 export function heartbeatSession(store, session, body = {}) {
+  if (sessionInFlightCommand(store, session, { ignoreGrace: true })) {
+    const nextHost = body.host ? normalizeHost(body.host) : session.host;
+    const nextKey = canonicalDocumentKey(body.documentKey || body.documentIdentity?.fullPath
+      || body.documentIdentity?.url || session.documentKey);
+    if (nextHost !== session.host || nextKey !== canonicalDocumentKey(documentKeyFor(session))) {
+      throw protocolError('SESSION_IDENTITY_LOCKED', '会话存在未完成命令，不能切换宿主或文档。', { sessionId: session.sessionId });
+    }
+  }
   session.status = 'online';
   session.lastSeenAt = nowIso();
   session.activeContext = body.activeContext || session.activeContext;
   session.clientVersion = body.clientVersion || session.clientVersion || '';
   session.clientBuild = body.clientBuild || session.clientBuild || '';
+  session.commandProtocol = body.commandProtocol === COMMAND_PROTOCOL ? COMMAND_PROTOCOL : '';
   if (body.clientId) session.clientId = body.clientId;
   if (body.documentIdentity || body.documentName || body.documentPath || body.host) {
     session.documentIdentity = body.documentIdentity || session.documentIdentity;
@@ -849,6 +906,88 @@ export function heartbeatSession(store, session, body = {}) {
  *
  * 返回值告诉加载项每个文档对上了哪个会话号——面板按会话号显示，编号变了显示会跳。
  */
+// 宿主前缀剥干净后的文档身份键，与 bindingStore.trustedDocumentIdentity 的规则一致。
+const SESSION_DOCUMENT_HOST_PREFIX = /^(?:et|wpp|excel|word)::/i;
+function sessionDocumentIdentityKey(value) {
+  let text = String(value || '').trim();
+  while (SESSION_DOCUMENT_HOST_PREFIX.test(text)) text = text.slice(text.indexOf('::') + 2);
+  return text;
+}
+function sessionRuntimeKey(session) {
+  return sessionDocumentIdentityKey(session?.documentIdentity?.runtimeKey);
+}
+function trustedSessionDocumentKey(session) {
+  const host = normalizeHost(session?.host);
+  if (!['et', 'wpp', 'excel', 'word'].includes(host) || !session?.sessionId) return null;
+  const key = sessionDocumentIdentityKey(session.documentKey);
+  const runtime = sessionRuntimeKey(session);
+  const isPath = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(key);
+  const isUrl = /^(?:https?|file):\/\//i.test(key);
+  const isRuntime = /^runtime-[A-Za-z0-9-]+$/.test(key) && key === runtime;
+  if (!key || !(isPath || isUrl || isRuntime)) return null;
+  return { host, documentKey: key };
+}
+
+// 文档在 WPS/Office 里「另存为」改名后，documentKey 与 sessionId 都会变。
+// 同一个加载项进程、同一个文档对象（runtimeKey 相同）从旧文档键消失并出现新文档键时，
+// 把旧文档键上的项目绑定与 DeepSeek 对话记录迁移到新文档键，避免改名就要重绑。
+function carryRenamedSessionBindings(store, session, oldSession) {
+  const oldRuntime = sessionRuntimeKey(oldSession);
+  const newRuntime = sessionRuntimeKey(session);
+  if (!oldRuntime || oldRuntime !== newRuntime) return null;
+  const oldIdentity = trustedSessionDocumentKey(oldSession);
+  const newIdentity = trustedSessionDocumentKey(session);
+  if (!oldIdentity || !newIdentity) return null;
+  const now = nowIso();
+  const moved = {
+    fromSessionId: oldSession.sessionId,
+    toSessionId: session.sessionId,
+    fromDocumentKey: oldSession.documentKey,
+    toDocumentKey: session.documentKey,
+    carriedBinding: false,
+    carriedAgentThread: false,
+  };
+  const oldCanonical = canonicalDocumentKey(documentKeyFor(oldSession));
+  const newCanonical = canonicalDocumentKey(documentKeyFor(session));
+  const bindings = store.bindings?.bindings;
+  if (Array.isArray(bindings)) {
+    const hasNew = bindings.some((binding) => canonicalDocumentKey(binding.documentKey) === newCanonical);
+    const index = bindings.findIndex((binding) => canonicalDocumentKey(binding.documentKey) === oldCanonical);
+    if (index >= 0 && !hasNew) {
+      bindings[index] = {
+        ...bindings[index],
+        documentKey: documentKeyFor(session),
+        host: oldIdentity.host,
+        documentName: session.documentName,
+        documentIdentity: session.documentIdentity || null,
+        updatedAt: now,
+      };
+      session.binding = bindings[index];
+      moved.carriedBinding = true;
+      moved.bindingId = bindings[index].bindingId || '';
+    }
+  }
+  const threads = store.agentProviderState?.threads;
+  if (threads && typeof threads === 'object') {
+    const oldStateKey = `deepseek:v2::${JSON.stringify([oldIdentity.host, oldIdentity.documentKey])}`;
+    const newStateKey = `deepseek:v2::${JSON.stringify([oldIdentity.host, newIdentity.documentKey])}`;
+    const raw = threads[oldStateKey];
+    if (raw && raw.host === oldIdentity.host && raw.documentKey === oldIdentity.documentKey
+      && raw.sessionId === oldSession.sessionId && raw.projectId && raw.threadId && !threads[newStateKey]) {
+      threads[newStateKey] = {
+        ...raw,
+        sessionId: session.sessionId,
+        documentKey: newIdentity.documentKey,
+        host: oldIdentity.host,
+        updatedAt: now,
+      };
+      delete threads[oldStateKey];
+      moved.carriedAgentThread = true;
+    }
+  }
+  return moved.carriedBinding || moved.carriedAgentThread ? moved : null;
+}
+
 export function reconcileSessions(store, body = {}) {
   const clientId = typeof body.clientId === 'string' ? normalizeText(body.clientId) : '';
   const hostText = typeof body.host === 'string' ? normalizeText(body.host) : '';
@@ -861,6 +1000,7 @@ export function reconcileSessions(store, body = {}) {
   let complete = true;
   const seen = new Set();
   const sessions = [];
+  const freshSessions = [];
 
   for (const document of documents) {
     if (!document || typeof document !== 'object' || typeof document.documentKey !== 'string') {
@@ -885,6 +1025,7 @@ export function reconcileSessions(store, body = {}) {
     // 万一对不上（文档键变了但会话号没变），宁可当新会话登记，别把旧文档的状态带到新文档上。
     const reusable = existing && canonicalDocumentKey(existing.documentKey) === documentKey;
     if (existing && !reusable && !clientId) { complete = false; continue; }
+    if (existing && !reusable && sessionInFlightCommand(store, existing, { ignoreGrace: true })) { complete = false; continue; }
     if (existing && !reusable) store.sessions.delete(sessionId);
     let session;
     if (reusable) {
@@ -897,6 +1038,7 @@ export function reconcileSessions(store, body = {}) {
       session.documentIdentity = document.documentIdentity || session.documentIdentity || null;
       session.documentKey = documentKey;
       session.capabilities = document.capabilities || session.capabilities || [];
+      session.commandProtocol = body.commandProtocol === COMMAND_PROTOCOL ? COMMAND_PROTOCOL : '';
       if (body.clientVersion) session.clientVersion = body.clientVersion;
       if (body.clientBuild) session.clientBuild = body.clientBuild;
       if (clientId) session.clientId = clientId;
@@ -910,26 +1052,53 @@ export function reconcileSessions(store, body = {}) {
         documentKey,
         documentIdentity: document.documentIdentity || null,
         capabilities: document.capabilities || [],
+        commandProtocol: body.commandProtocol,
         clientVersion: body.clientVersion,
         clientBuild: body.clientBuild,
         clientId,
       }, { preserveOtherSessions: true });
       session.status = 'online';
       session.lastSeenAt = nowIso();
+      freshSessions.push(session);
     }
     session.binding = findBindingByDocumentKey(store, session) || null;
     sessions.push(publicSession(store, session));
+  }
+
+  // 另存为改名的迁移：旧会话不在本次存活清单里，但有同一加载项 clientId 与同一文档对象 runtimeKey。
+  // 只有完整清单（complete）才证明旧会话确实已被新文档键取代，避免把仍开着的旧文档绑定搬走。
+  const carriedBindings = [];
+  if (clientId && complete) {
+    const usedOldSessions = new Set();
+    for (const session of freshSessions) {
+      const runtime = sessionRuntimeKey(session);
+      if (!runtime) continue;
+      const oldSession = [...store.sessions.values()].find((candidate) => candidate.sessionId !== session.sessionId
+        && candidate.host === host && normalizeText(candidate.clientId) === clientId
+        && !seen.has(candidate.sessionId) && !usedOldSessions.has(candidate.sessionId)
+        && sessionRuntimeKey(candidate) === runtime
+        && canonicalDocumentKey(documentKeyFor(candidate)) !== canonicalDocumentKey(documentKeyFor(session))
+        && !sessionInFlightCommand(store, candidate, { ignoreGrace: true }));
+      if (!oldSession) continue;
+      const moved = carryRenamedSessionBindings(store, session, oldSession);
+      if (!moved) continue;
+      usedOldSessions.add(oldSession.sessionId);
+      carriedBindings.push(moved);
+      const index = sessions.findIndex((item) => item.sessionId === session.sessionId);
+      if (index >= 0) sessions[index] = publicSession(store, session);
+    }
   }
 
   // 只有完整清单且同时匹配非空 clientId 与 host 才能证明清理范围。
   // 旧客户端仍可刷新/登记，但无法识别归属的遗留会话只能靠离线过期清理。
   const stale = [];
   if (clientId && complete) for (const [sessionId, session] of store.sessions.entries()) {
-    if (!seen.has(sessionId) && session.host === host && session.clientId === clientId) stale.push(sessionId);
+    if (!seen.has(sessionId) && session.host === host && session.clientId === clientId
+      && !sessionInFlightCommand(store, session, { ignoreGrace: true })) stale.push(sessionId);
   }
   for (const sessionId of stale) store.sessions.delete(sessionId);
 
-  return { sessions, removed: stale };
+  return { sessions, removed: stale, carriedBindings };
 }
 
 /** 与加载项侧 wpsConnectorHash 同算法，保证两边算出的会话号一致。 */
@@ -958,15 +1127,27 @@ export function takeNextCommand(store, session) {
   if (sessionInFlightCommand(store, session, { ignoreGrace: true })) {
     return { command: null, busy: true };
   }
+  const documentKey = canonicalDocumentKey(documentKeyFor(session));
+  if ([...store.commands.values()].some((item) => commandHoldsWriteLock(item)
+    && item.target?.host === session.host && item.target?.documentKey
+    && item.target.documentKey === documentKey)) return { command: null, busy: true };
   while (session.queue.length) {
     const commandId = session.queue.shift();
     const command = store.commands.get(commandId);
     // 排队期间可能已超时、取消或被清理，绝不能再交给加载项执行。
     if (!command || command.status !== COMMAND_STATUS.QUEUED || command.cancelRequested) continue;
+    if (session.commandProtocol !== COMMAND_PROTOCOL) {
+      command.status = COMMAND_STATUS.CANCELLED;
+      command.cancelledAt = nowIso();
+      command.error = unsupportedCommandProtocol(session);
+      settleCommand(command);
+      continue;
+    }
     command.status = COMMAND_STATUS.DISPATCHED;
     command.deliveredAt = nowIso();
+    command.executionId = randomUUID();
     session.inFlightCommandId = command.commandId;
-    return { command: { commandId, toolName: command.toolName, input: command.input } };
+    return { command: { commandId, executionId: command.executionId, toolName: command.toolName, input: command.input } };
   }
   return { command: null };
 }
@@ -986,6 +1167,25 @@ function assertReceiptIdentity(command, body) {
   if (toolName && toolName !== command.toolName) {
     throw protocolError('COMMAND_TOOL_MISMATCH', '回执声明的工具与命令不一致。', { commandId: command.commandId, expected: command.toolName, actual: toolName });
   }
+  const executionId = normalizeText(body?.executionId);
+  if (executionId && executionId !== command.executionId) {
+    throw protocolError('COMMAND_EXECUTION_MISMATCH', '执行实例与命令不一致。', { commandId: command.commandId });
+  }
+}
+
+/** Heartbeats are liveness evidence only, never evidence that execution stopped. */
+export function heartbeatCommand(store, command, body = {}) {
+  if (!command || store.commands.get(command.commandId) !== command) throw protocolError('COMMAND_NOT_FOUND', 'Command not found.', {}, 404);
+  if (![COMMAND_STATUS.DISPATCHED, COMMAND_STATUS.UNKNOWN].includes(command.status)) throw protocolError('COMMAND_NOT_ACTIVE', '命令不在执行中。', { commandId: command.commandId });
+  const sessionId = normalizeText(body.sessionId);
+  const executionId = normalizeText(body.executionId);
+  const documentKey = canonicalDocumentKey(body.documentKey);
+  if (!sessionId || sessionId !== command.sessionId || !executionId || executionId !== command.executionId
+    || !documentKey || !command.target?.documentKey || documentKey !== command.target.documentKey) {
+    throw protocolError('COMMAND_HEARTBEAT_IDENTITY_MISMATCH', '心跳缺少或不匹配命令执行身份。', { commandId: command.commandId });
+  }
+  command.lastHeartbeatAt = nowIso();
+  return { commandId: command.commandId, status: command.status, lastHeartbeatAt: command.lastHeartbeatAt };
 }
 
 /** 迟到回执独立记账：只登记，不改写已经返回给调用方的结论，也不自动放锁。 */
@@ -996,6 +1196,9 @@ function recordLateReceipt(command, body, digest, at) {
     digest,
     at,
     ok,
+    sessionId: normalizeText(body?.sessionId),
+    documentKey: canonicalDocumentKey(body?.documentKey),
+    executionId: normalizeText(body?.executionId),
     result: ok ? (body?.result ?? null) : null,
     error: ok ? null : (body?.error || { code: 'COMMAND_FAILED', message: 'Command failed.' }),
   });
@@ -1015,6 +1218,10 @@ function recordLateReceipt(command, body, digest, at) {
 export function submitReceipt(store, command, body = {}) {
   if (!command) throw protocolError('COMMAND_NOT_FOUND', 'Command not found.', {}, 404);
   assertReceiptIdentity(command, body);
+  if (command.executionId && [COMMAND_STATUS.DISPATCHED, COMMAND_STATUS.UNKNOWN].includes(command.status)
+    && (!normalizeText(body.sessionId) || !normalizeText(body.documentKey) || !normalizeText(body.executionId))) {
+    throw protocolError('COMMAND_RECEIPT_IDENTITY_REQUIRED', '回执必须携带会话、文档和执行实例身份。', { commandId: command.commandId });
+  }
   const digest = canonicalRequestDigest(body ?? {});
   const previous = command.receipt;
   if (previous) {
@@ -1030,6 +1237,17 @@ export function submitReceipt(store, command, body = {}) {
   if (status === COMMAND_STATUS.UNKNOWN || status === COMMAND_STATUS.CANCELLED) {
     recordLateReceipt(command, body, digest, at);
     command.receipt = { digest, at, late: true, status };
+    // A matching terminal receipt is evidence of completion even if synchronous
+    // COM blocked the add-in event loop and no heartbeat could be sent.
+    // Reconciliation still checks the execution identity, session and document.
+    if (status === COMMAND_STATUS.UNKNOWN) {
+      try {
+        const reconciled = reconcileLateReceipt(store, command, { decision: 'accept', digest, reason: '匹配执行身份与迟到终态回执后自动对账' });
+        return { status, duplicate: false, late: true, autoReconciled: reconciled.reconciled };
+      } catch (error) {
+        return { status, duplicate: false, late: true, autoReconciled: false, reconcileError: error.code || 'RECONCILE_FAILED' };
+      }
+    }
     return { status, duplicate: false, late: true };
   }
   if (status === COMMAND_STATUS.QUEUED) {
@@ -1100,6 +1318,11 @@ export function reconcileLateReceipt(store, command, body = {}) {
     throw protocolError('RECONCILE_NOT_APPLICABLE', `只有 unknown 状态的命令需要对账，当前是 ${command.status}。`, { commandId: command.commandId, status: command.status });
   }
   if (command.reconciled) {
+    if (normalizeText(body.decision) === command.reconciled.decision
+      && (!normalizeText(body.digest) || normalizeText(body.digest) === command.reconciled.digest)) {
+      return { status: command.status, decision: command.reconciled.decision, reconciled: true,
+        reconciledStatus: command.reconciled.status, writeLockReleased: true, duplicate: true };
+    }
     throw protocolError('RECONCILE_ALREADY_DONE', '这条命令已经对过账了。', { commandId: command.commandId, decision: command.reconciled.decision, at: command.reconciled.at });
   }
   const decision = normalizeText(body.decision);
@@ -1109,11 +1332,13 @@ export function reconcileLateReceipt(store, command, body = {}) {
   const reason = normalizeText(body.reason);
   const at = nowIso();
   if (decision === 'abandon') {
-    if (!reason) throw protocolError('INVALID_ARGUMENT', 'abandon 必须给出 reason。', { commandId: command.commandId }, 400);
-    // 宿主确认没执行：这条命令等同于从未落地，记成 cancelled，不留"可能写过"的模糊空间。
-    command.reconciled = { decision, status: COMMAND_STATUS.CANCELLED, reason, at };
+    if (body.confirmedStopped !== true || !reason) {
+      throw protocolError('RECONCILE_UNSAFE_ABANDON', '须人工确认原执行已停止并说明核实依据；关闭窗口或离线本身不能证明安全。', { commandId: command.commandId });
+    }
+    command.reconciled = { decision, status: COMMAND_STATUS.UNKNOWN, reason, at, digest: null, userConfirmedStopped: true };
     releaseWriteLock(store, command, at);
-    return { status: command.status, decision, reconciled: true, reconciledStatus: COMMAND_STATUS.CANCELLED, writeLockReleased: true };
+    return { status: command.status, decision, reconciled: true, reconciledStatus: COMMAND_STATUS.UNKNOWN, writeLockReleased: true,
+      warning: '原命令是否执行仍未知；人工确认后释放锁，不会自动重放。' };
   }
   const receipts = Array.isArray(command.lateReceipts) ? command.lateReceipts : [];
   const wanted = normalizeText(body.digest);
@@ -1121,12 +1346,17 @@ export function reconcileLateReceipt(store, command, body = {}) {
   if (!entry) {
     throw protocolError('RECONCILE_RECEIPT_NOT_FOUND', '没有找到可对账的迟到回执。', { commandId: command.commandId, lateReceiptCount: receipts.length, requestedDigest: wanted });
   }
+  if (!entry.sessionId || entry.sessionId !== command.sessionId || !entry.executionId
+    || entry.executionId !== command.executionId || !entry.documentKey || !command.target?.documentKey
+    || entry.documentKey !== command.target.documentKey) {
+    throw protocolError('RECONCILE_RECEIPT_IDENTITY_MISSING', '迟到回执缺少匹配的会话、文档或执行实例身份；写锁保持。', { commandId: command.commandId });
+  }
   const session = store.sessions.get(command.sessionId);
   if (!session) {
     throw protocolError('RECONCILE_SESSION_MISSING', '会话已不存在，无法确认迟到回执属于哪个文档；写锁保持不变。', { commandId: command.commandId, sessionId: command.sessionId });
   }
   const currentKey = canonicalDocumentKey(documentKeyFor(session));
-  if (command.target?.documentKey && currentKey !== command.target.documentKey) {
+  if (!command.target?.documentKey || currentKey !== command.target.documentKey || session.host !== command.target.host) {
     throw protocolError('RECONCILE_SESSION_MISMATCH', '会话现在指向的文档与命令目标不一致；写锁保持不变。', {
       commandId: command.commandId, expected: command.target.documentKey, actual: currentKey,
     });

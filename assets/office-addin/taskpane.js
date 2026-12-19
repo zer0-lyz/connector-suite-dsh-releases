@@ -7835,6 +7835,7 @@ async function registerSession() {
       documentKey,
       documentIdentity,
       capabilities: capabilitiesForHost(),
+      commandProtocol: "execution-id-v1",
       clientVersion: OFFICE_CONNECTOR_CLIENT_VERSION,
       clientBuild: OFFICE_CONNECTOR_CLIENT_BUILD,
     }),
@@ -7853,7 +7854,7 @@ async function heartbeat() {
   const documentIdentity = await readDocumentIdentity().catch(() => null);
   await request(`/api/sessions/${sessionId}/heartbeat`, {
     method: "POST",
-    body: JSON.stringify({ documentIdentity }),
+    body: JSON.stringify({ documentIdentity, commandProtocol: "execution-id-v1" }),
   }).catch(async (error) => {
     if (isRecoverableSessionError(error)) {
       setStatus("连接已刷新，正在重新注册会话");
@@ -7936,29 +7937,67 @@ async function executeCommand(command) {
 
 async function pollOnce(waitMs = 0) {
   if (!token || !sessionId) return { handled: false, waited: false, busy: false };
+  const blocked = globalThis.officeConnectorReceiptBlocks || (globalThis.officeConnectorReceiptBlocks = Object.create(null));
+  const firstBlock = Object.values(blocked)[0];
+  if (firstBlock) {
+    setStatus(`命令回执被拒绝（${firstBlock.code || firstBlock.httpStatus}），会话已阻断，请核实并对账`);
+    return { handled: false, waited: false, busy: true, blocked: true };
+  }
   const query = waitMs > 0 ? `?waitMs=${Math.min(Math.max(Math.floor(waitMs), 0), 25000)}` : "";
   const json = await request(`/api/sessions/${sessionId}/commands/next${query}`, { method: "GET" });
   // 服务端真的挂起等过（waited）就不用再补睡；忙或旧版立即返回才补一个短等待。
   if (!json.command) return { handled: false, waited: json.waited === true, busy: json.busy === true };
+  const identity = { sessionId, executionId: json.command.executionId, documentKey: json.command.target?.documentKey || json.command.input?.__wpsConnectorTarget?.documentKey, toolName: json.command.toolName };
+  let heartbeatBusy = false;
+  const heartbeatTimer = setInterval(() => {
+    if (heartbeatBusy || !identity.executionId) return;
+    heartbeatBusy = true;
+    void request(`/api/commands/${json.command.commandId}/heartbeat`, { method: "POST", body: JSON.stringify({ ...identity, activeCommandId: json.command.commandId }) })
+      .catch(() => {}).finally(() => { heartbeatBusy = false; });
+  }, 5000);
+  let receipt;
   try {
+    const target = json.command.input?.__wpsConnectorTarget;
+    const currentKey = officeDocumentKey(await readDocumentIdentity());
+    if (!target?.documentKey || !currentKey || target.sessionId !== sessionId || target.documentKey !== currentKey || String(target.host || '').toLowerCase() !== String(host || '').toLowerCase()) {
+      const mismatch = new Error("无法确认命令目标与当前 Office 文档一致，已拒绝执行。");
+      mismatch.code = "COMMAND_TARGET_MISMATCH";
+      throw mismatch;
+    }
     const result = await executeCommand(json.command);
-    await request(`/api/commands/${json.command.commandId}/result`, {
-      method: "POST",
-      body: JSON.stringify({ ok: true, result }),
-    });
+    receipt = { ...identity, ok: true, result };
   } catch (error) {
-    await request(`/api/commands/${json.command.commandId}/result`, {
-      method: "POST",
-      body: JSON.stringify({
+    receipt = {
+        ...identity,
         ok: false,
         error: {
           code: error.code || "ADDIN_ERROR",
           message: error.message,
           details: error.details || null,
         },
-      }),
-    });
+      };
     log("command failed", { message: error.message });
+  } finally {
+    clearInterval(heartbeatTimer);
+  }
+  const receiptBody = JSON.stringify(receipt);
+  for (;;) {
+    try {
+      await request(`/api/commands/${json.command.commandId}/result`, { method: "POST", body: receiptBody });
+      break;
+    } catch (error) {
+      const status = Number(error?.httpStatus || 0);
+      const code = String(error?.code || "");
+      const permanent = /^(COMMAND_|RECEIPT_|UNAUTHORIZED|FORBIDDEN|INVALID_SESSION_TOKEN|SESSION_NOT_FOUND)/.test(code)
+        || (status >= 400 && status < 500 && ![408, 425, 429].includes(status));
+      if (permanent) {
+        blocked[sessionId] = { commandId: json.command.commandId, receiptBody, code, httpStatus: status };
+        setStatus(`命令回执被拒绝（${code || status}），会话已阻断，请核实并对账`);
+        log("command receipt blocked", { sessionId, commandId: json.command.commandId, code, httpStatus: status });
+        return { handled: false, waited: false, busy: true, blocked: true };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
   }
   return { handled: true, waited: false, busy: false };
 }
@@ -7975,6 +8014,7 @@ async function startCommandLoop() {
     try {
       const outcome = await pollOnce(20000);
       retryDelayMs = 250;
+      if (outcome.blocked) { await waitForCommandLoop(5000); continue; }
       // 旧版 Bridge 忽略 waitMs 立即返回 command:null，或会话正忙时，补一个短等待避免空转。
       if (!outcome.handled && !outcome.waited) await waitForCommandLoop(250);
     } catch (error) {

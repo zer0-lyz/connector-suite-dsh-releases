@@ -18,6 +18,7 @@ import {
 import { bridgeIdForHost } from './legacyBridge.js';
 import { resolveThreadIdentity } from './deepseekCatalog.js';
 import { deepseekBindingStatus } from './bindingStore.js';
+import { reconcileAgentCommand } from './toolRunner.js';
 
 const HOST_LABEL = { et: 'WPS 表格', wpp: 'WPS 文字', excel: 'Excel', word: 'Word' };
 
@@ -464,6 +465,30 @@ export function registerBindTools(ctx, state = {}) {
       ctx.logger?.warn?.(`connector-suite: 登记工具 ${definition.name} 失败：${error?.message || error}`);
     }
   };
+
+  add({
+    name: 'connector_suite_reconcile_command',
+    isConcurrencySafe: () => false,
+    description: '显式对账当前对话的超时未知命令。先用 connector_suite_status 查看回执；仅在用户明确确认后调用，accept 须指定回执 digest；abandon 须由用户明确确认原执行已经停止并提供核实依据，误判可能导致并发写入。对账不会重新执行命令。',
+    parameters: {
+      type: 'object',
+      properties: {
+        commandId: { type: 'string' },
+        decision: { type: 'string', enum: ['accept', 'abandon'] },
+        digest: { type: 'string', description: 'accept 所需的迟到回执 digest。' },
+        reason: { type: 'string', description: 'abandon 所需的核实依据。' },
+        confirmedStopped: { type: 'boolean', description: '仅当用户已明确确认原执行已经停止时才可设为 true；离线或窗口关闭本身不能证明。' },
+        confirmed: { type: 'boolean', description: '仅在用户明确确认对账后传 true。' },
+      },
+      required: ['commandId', 'decision', 'confirmed'], additionalProperties: false,
+    },
+    output: { schema: { type: 'object' }, render: (_args, result) => [{ type: 'text', text: JSON.stringify(result, null, 2) }] },
+    async execute(args, exec) {
+      await ensureLoaded();
+      const identity = await resolveThreadIdentity(ctx, threadIdOf(exec));
+      return reconcileAgentCommand(store, identity, args);
+    },
+  });
 
   add({
     name: 'connector_suite_list_documents',

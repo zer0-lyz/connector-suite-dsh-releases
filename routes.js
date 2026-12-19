@@ -11,7 +11,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 import {
   createStore, nowIso, queryBool, normalizeHost, documentKeyFor, publicSession,
-  registerSession, heartbeatSession, takeNextCommand, completeCommand, submitReceipt, reconcileLateReceipt,
+  registerSession, heartbeatSession, heartbeatCommand, takeNextCommand, completeCommand, submitReceipt, reconcileLateReceipt,
   listSessions, commandDebugSummary, pruneOfflineSessions, reconcileSessions,
   waitForNextCommand, requeueDispatchedCommand, recordPollMetric, pollMetricsSnapshot,
 } from './sessionStore.js';
@@ -435,6 +435,11 @@ async function dispatch(request, url, path, method, dshContext) {
   if (path === '/api/sessions/reconcile' && method === 'POST') {
     const body = await readJson(request);
     const result = reconcileSessions(store, body);
+    if (Array.isArray(result.carriedBindings) && result.carriedBindings.length) {
+      // 另存为改名后把旧文档键上的绑定迁到新文档键，落盘后才能跨重启保留。
+      await persistBindings(store);
+      await persistAgentProviderState(store);
+    }
     for (const session of result.sessions) paneViews.delete(session.sessionId);
     return json(200, { ok: true, ...result, count: result.sessions.length });
   }
@@ -557,6 +562,16 @@ async function dispatch(request, url, path, method, dshContext) {
       return json(200, { ok: true, command: null, aborted: true });
     }
     return json(200, { ok: true, command: taken.command });
+  }
+
+  const commandHeartbeat = /^\/api\/commands\/([^/]+)\/heartbeat$/.exec(path);
+  if (commandHeartbeat && method === 'POST') {
+    const command = store.commands.get(commandHeartbeat[1]);
+    if (!command) throw { code: 'COMMAND_NOT_FOUND', message: `Command not found: ${commandHeartbeat[1]}` };
+    const body = await readJson(request);
+    if (body.activeCommandId !== command.commandId) throw { code: 'COMMAND_ID_MISMATCH', message: 'Heartbeat command identity mismatch.' };
+    const outcome = heartbeatCommand(store, command, body);
+    return json(200, { ok: true, commandId: command.commandId, ...outcome });
   }
 
   const commandResult = /^\/api\/commands\/([^/]+)\/result$/.exec(path);

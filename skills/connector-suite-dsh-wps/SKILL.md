@@ -41,6 +41,7 @@ description: |
 **读**
 - `connector_suite_et_list_worksheets` — 有哪些工作表
 - `connector_suite_et_read_range` — 读指定区域（`address` 如 `A1:D20`，`sheetName`）
+- `connector_suite_et_read_used_range` — 不知道数据范围时直接读整张表的已用区域（返回 `usedRange` 地址与行列范围）
 - `connector_suite_et_read_selection` — 读用户当前选中的
 - `connector_suite_et_read_format_sample` — 读指定单元格的格式
 - `connector_suite_et_find_cells` — 按内容找单元格
@@ -51,6 +52,7 @@ description: |
 - `connector_suite_et_write_range` — 写值 / 公式 / 数字格式（`formulaRanges` 单独给公式）
 - `connector_suite_et_write_blocks` — **一次调用写多块**，每块可带自己的格式。改多处用它，别循环调 write_range；单次同步批量写入时默认带 `verifyAfterBatch` 回读验证（`verifyRanges` 可指定范围，`verifyAfterBatch: false` 关闭）
 - `connector_suite_et_format_range` — 字体、底色、边框、对齐、列宽、行高、数字格式
+- `connector_suite_et_format_range_batch` — **一次调用批量格式**（`items: [{address, bold, fillColor, numberFormat, ...}]`，每项字段与 `et_format_range` 相同、均为扁平字段）；整批先预检（未知字段 / 非法地址 / 工作表不存在则 0 项应用）。排版一整张表（标题 / 表头 / 数据区 / 列宽）用它，别连发多条 `et_format_range`。
 - `connector_suite_et_insert_range` / `connector_suite_et_delete_range` — 插删单元格并位移
 - `connector_suite_et_add_worksheet` / `connector_suite_et_rename_worksheet` / `connector_suite_et_delete_worksheet`
 - `connector_suite_et_clear_range` — 清内容 / 清格式 / 全清

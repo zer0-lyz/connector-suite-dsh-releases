@@ -9,8 +9,8 @@
 import { runTool } from './routes.js';
 import { resolveThreadIdentity } from './deepseekCatalog.js';
 
-// 对话里暴露的工具：两侧加载项实际实现了处理器的全部 177 个能力
-// （WPS 115 + Office 62），和各自后台放行的清单一一对应。
+// 对话里暴露的工具：两侧加载项实际实现了处理器的全部 180 个能力
+// （WPS 118 + Office 62），和各自后台放行的清单一一对应。
 //
 // 只登记加载项里真的有 command.toolName 分支的能力。宣告了但没有处理器的工具
 // （如表格格式模板的保存/列出/应用/删除）一旦登记，DSH 里能调到、发到加载项必抛
@@ -18,9 +18,9 @@ import { resolveThreadIdentity } from './deepseekCatalog.js';
 //
 // 独立命名始终优先登记；原有未加前缀的名称仅在未被占用时作为兼容别名登记。
 const ALLOWED = new Set([
-  // —— WPS 表格（25 个）——
-  'et.add_worksheet', 'et.clear_range', 'et.create_chart', 'et.delete_range', 'et.delete_sheet_overlays', 'et.delete_worksheet', 'et.find_cells', 'et.format_range', 'et.group_rows', 'et.insert_picture', 'et.insert_range', 'et.insert_shape', 'et.inspect_sheet_overlays', 'et.list_worksheets', 'et.read_format_sample', 'et.read_range', 'et.read_row_outline', 'et.read_selection', 'et.rename_worksheet', 'et.save_workbook', 'et.select_range', 'et.ungroup_rows', 'et.verify_range', 'et.write_blocks', 'et.write_range',
-  // —— WPS 文字（90 个）——
+  // —— WPS 表格（27 个）——
+  'et.add_worksheet', 'et.clear_range', 'et.create_chart', 'et.delete_range', 'et.delete_sheet_overlays', 'et.delete_worksheet', 'et.find_cells', 'et.format_range', 'et.format_range_batch', 'et.group_rows', 'et.insert_picture', 'et.insert_range', 'et.insert_shape', 'et.inspect_sheet_overlays', 'et.list_worksheets', 'et.read_format_sample', 'et.read_range', 'et.read_row_outline', 'et.read_selection', 'et.read_used_range', 'et.rename_worksheet', 'et.save_workbook', 'et.select_range', 'et.ungroup_rows', 'et.verify_range', 'et.write_blocks', 'et.write_range',
+  // —— WPS 文字（91 个）——
   'wpp.accept_all_revisions', 'wpp.accept_revision', 'wpp.add_comment', 'wpp.add_comment_by_text', 'wpp.add_comments_batch', 'wpp.apply_cell_format', 'wpp.apply_merged_cells', 'wpp.apply_paragraph_format_by_indexes', 'wpp.apply_style', 'wpp.apply_table_format', 'wpp.apply_text_format', 'wpp.capture_table_format', 'wpp.compare_paragraph_format', 'wpp.copy_paragraph_format', 'wpp.copy_selected_paragraph_format_to_indexes', 'wpp.copy_table_style', 'wpp.delete_comment', 'wpp.delete_extra_blank_paragraphs', 'wpp.delete_image', 'wpp.delete_table_columns', 'wpp.delete_table_rows', 'wpp.duplicate_table_appearance', 'wpp.ensure_table_sync_anchor', 'wpp.find_block', 'wpp.find_text', 'wpp.format_image', 'wpp.format_selection', 'wpp.format_table', 'wpp.format_table_columns', 'wpp.format_table_range', 'wpp.format_table_rows', 'wpp.get_paragraph_range', 'wpp.get_selection_range', 'wpp.insert_after_paragraph', 'wpp.insert_before_paragraph', 'wpp.insert_image', 'wpp.insert_news_article', 'wpp.insert_page_break', 'wpp.insert_paragraph_break', 'wpp.insert_table', 'wpp.insert_table_after_paragraph', 'wpp.insert_table_before_paragraph', 'wpp.insert_table_columns', 'wpp.insert_table_rows', 'wpp.insert_table_with_layout', 'wpp.insert_text', 'wpp.list_paragraphs', 'wpp.list_styles', 'wpp.list_tables', 'wpp.merge_table_cells', 'wpp.read_cell_format', 'wpp.read_column_widths', 'wpp.read_comments', 'wpp.read_document_identity', 'wpp.read_document_text', 'wpp.read_format', 'wpp.read_images', 'wpp.read_merged_cells', 'wpp.read_paragraph_format', 'wpp.read_revisions', 'wpp.read_row_heights', 'wpp.read_selection', 'wpp.read_table', 'wpp.read_table_cell', 'wpp.read_table_cell_styles', 'wpp.read_table_format', 'wpp.read_table_format_range', 'wpp.read_table_format_sample', 'wpp.read_table_structure', 'wpp.read_text_format', 'wpp.reject_all_revisions', 'wpp.reject_revision', 'wpp.replace_between_anchors', 'wpp.replace_block', 'wpp.replace_current_paragraph', 'wpp.replace_paragraph', 'wpp.replace_table_values', 'wpp.replace_text', 'wpp.replace_text_batch', 'wpp.reset_table_layout', 'wpp.resolve_table_sync_anchor', 'wpp.save_document', 'wpp.select_current_paragraph', 'wpp.select_paragraph', 'wpp.select_range', 'wpp.select_table', 'wpp.set_column_widths', 'wpp.set_paragraph', 'wpp.set_row_heights', 'wpp.set_track_changes', 'wpp.write_table_cell',
   // —— Office 表格（31 个）——
   'excel.add_comment', 'excel.add_image', 'excel.add_table', 'excel.add_worksheet', 'excel.apply_report_table_preset', 'excel.autofit_columns', 'excel.clear_range', 'excel.delete_image', 'excel.delete_range', 'excel.delete_table', 'excel.delete_worksheet', 'excel.ensure_named_range_anchor', 'excel.find_cells', 'excel.format_image', 'excel.format_range', 'excel.format_table', 'excel.get_column_widths', 'excel.get_data_validation', 'excel.insert_range', 'excel.list_comments', 'excel.list_tables', 'excel.list_worksheets', 'excel.read_named_range', 'excel.read_range', 'excel.read_selection', 'excel.read_used_range', 'excel.rename_worksheet', 'excel.select_range', 'excel.set_data_validation', 'excel.write_blocks', 'excel.write_range',
@@ -147,7 +147,13 @@ export async function registerDocumentTools(ctx, state = {}, { runner = runTool,
           name: publicName,
           isConcurrencySafe: () => false,
           description: toolLabel(name) + (schema.description || ''),
-          parameters: schema.inputSchema || { type: 'object', properties: {}, additionalProperties: true },
+          parameters: {
+            ...(schema.inputSchema || { type: 'object', additionalProperties: true }),
+            properties: {
+              ...(schema.inputSchema?.properties || {}),
+              requestId: { type: 'string', description: '可选幂等请求号。仅对同一文档、同一操作及完全相同参数的重试复用；不同操作必须使用不同请求号。去重仅在服务运行及保留期内有效。' },
+            },
+          },
           output: {
             schema: { type: 'object', additionalProperties: true },
             render: (_args, result) => [{ type: 'text', text: JSON.stringify(result, null, 2) }],

@@ -176,6 +176,15 @@ export const tools = [
     },
   },
   {
+    name: "et.read_used_range",
+    description: "Read the used range (sheet.UsedRange) of a WPS Spreadsheet worksheet without knowing its address in advance.",
+    inputSchema: {
+      type: "object",
+      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, includeFormulas: { type: "boolean" }, includeFormats: { type: "boolean" }, includeCellFormats: { type: "boolean" }, includeDisplayText: { type: "boolean" }, formatMode: { type: "string", enum: ["full", "profile"] }, formatProfileHeaderRows: { type: "number" }, chunkRows: { type: "number", description: "Read values in row chunks of this size instead of one whole-range read; use for very large ranges." }, maxCellCount: { type: "number", description: "Reject the read when the range exceeds this cell count." } },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "et.write_range",
     description: "Write values to a WPS Spreadsheet range. The matrix must fit inside address: a matrix larger than the address region is rejected with ET_RANGE_SIZE_MISMATCH and nothing is written (WPS would silently drop the extra cells). A smaller matrix shrinks the region to the matrix size and the result reports the written address with addressResized true. numberFormats must match the written region exactly. Every matrix is checked before the first write. Writing into cells that already hold non-empty content is refused with TARGET_RANGE_NOT_EMPTY unless overwriteConfirmed is true. Every write is read back: when the host silently ignores it (a protected sheet, for example) the call fails with SHEET_PROTECTED or WRITE_NOT_APPLIED instead of reporting success, and a read-back that cannot be performed returns verified false with verification.status unverified.",
     inputSchema: {
@@ -230,8 +239,54 @@ export const tools = [
     },
   },
   {
+    name: "et.format_range_batch",
+    description: "Format multiple WPS Spreadsheet ranges in one tool call (title / header / data area / column widths). Each item takes the same flat format fields as et.format_range (bold, fillColor, numberFormat, horizontalAlignment, border, columnWidth, ...). All items are preflighted first (unknown fields, invalid addresses, missing worksheets are rejected with zero items formatted). Returns per-item applied field names.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" },
+        sheetName: { type: "string" },
+        items: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: {
+              sheetName: { type: "string" },
+              address: { type: "string" },
+              fontName: { type: "string" },
+              fontSize: { type: "number" },
+              bold: { type: "boolean" },
+              italic: { type: "boolean" },
+              underline: { type: ["boolean", "number", "string"] },
+              indentLevel: { type: "number" },
+              leftIndent: { type: "number" },
+              firstLineIndent: { type: "number" },
+              rightIndent: { type: "number" },
+              fontColor: { type: "string" },
+              fillColor: { type: "string" },
+              numberFormat: { type: "string" },
+              verticalAlignment: { type: "string" },
+              wrapText: { type: "boolean" },
+              rowHeight: { type: "number" },
+              columnWidth: { type: "number" },
+              horizontalAlignment: { type: "string" },
+              border: { type: "boolean" },
+              borderColor: { type: "string" },
+              autofit: { type: "boolean" },
+            },
+            required: ["address"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["items"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "et.read_format_sample",
-    description: "Read selected WPS Spreadsheet cell formats for specific addresses and fields without scanning a whole range.",
+    description: "Read selected WPS Spreadsheet cell formats for specific addresses and fields without scanning a whole range. Each cells[] entry must carry address (e.g. [{\"address\":\"A1\"}]); fields are flat top-level format names (e.g. bold, fontSize, fillColor, numberFormat, horizontalAlignment) — nested names like font.bold are not read and should not be passed.",
     inputSchema: {
       type: "object",
       properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, address: { type: "string" }, cells: { type: "array", items: { type: ["string", "object"], additionalProperties: true } }, fields: tableFieldsSchema },
@@ -802,17 +857,17 @@ export const tools = [
   },
   {
     name: "wpp.format_table_range",
-    description: "Apply formatting to a rectangular range of WPS Writer table cells without changing text or structure.",
+    description: "Apply formatting to a rectangular range of WPS Writer table cells without changing text or structure. format accepts nested groups (font, paragraph, shading, borders, padding, verticalAlignment, width, height) and the flat aliases of wpp.apply_cell_format (fontName, fontSize, bold, italic, fontColor, alignment, horizontalAlignment, shadingColor, border, ...); unknown keys are listed in unknownFields/unsupportedFields instead of being silently dropped.",
     inputSchema: { type: "object", properties: { sessionId: { type: "string" }, tableIndex: { type: "number" }, startRow: { type: "number" }, endRow: { type: "number" }, startCol: { type: "number" }, endCol: { type: "number" }, startColumn: { type: "number" }, endColumn: { type: "number" }, format: tableFormatSchema, dryRun: { type: "boolean" }, fastPath: { type: "boolean" }, includeResults: { type: "boolean" }, continueOnError: { type: "boolean" } }, required: ["tableIndex", "format"], additionalProperties: false },
   },
   {
     name: "wpp.format_table_rows",
-    description: "Apply formatting to selected rows of a WPS Writer table, optionally limited to a column span.",
+    description: "Apply formatting to selected rows of a WPS Writer table, optionally limited to a column span. format accepts nested groups and the flat aliases of wpp.apply_cell_format (bold, fontColor, horizontalAlignment, shadingColor, ...); unknown keys come back in unknownFields/unsupportedFields.",
     inputSchema: { type: "object", properties: { sessionId: { type: "string" }, tableIndex: { type: "number" }, rows: { type: "array", items: { type: "number" } }, row: { type: "number" }, startCol: { type: "number" }, endCol: { type: "number" }, startColumn: { type: "number" }, endColumn: { type: "number" }, format: tableFormatSchema, dryRun: { type: "boolean" }, fastPath: { type: "boolean" }, includeResults: { type: "boolean" }, continueOnError: { type: "boolean" } }, required: ["tableIndex", "format"], additionalProperties: false },
   },
   {
     name: "wpp.format_table_columns",
-    description: "Apply formatting to selected columns of a WPS Writer table, optionally limited to a row span.",
+    description: "Apply formatting to selected columns of a WPS Writer table, optionally limited to a row span. format accepts nested groups and the flat aliases of wpp.apply_cell_format (bold, fontColor, horizontalAlignment, shadingColor, ...); unknown keys come back in unknownFields/unsupportedFields.",
     inputSchema: { type: "object", properties: { sessionId: { type: "string" }, tableIndex: { type: "number" }, columns: { type: "array", items: { type: "number" } }, column: { type: "number" }, col: { type: "number" }, startRow: { type: "number" }, endRow: { type: "number" }, format: tableFormatSchema, dryRun: { type: "boolean" }, fastPath: { type: "boolean" }, includeResults: { type: "boolean" }, continueOnError: { type: "boolean" } }, required: ["tableIndex", "format"], additionalProperties: false },
   },
   {
@@ -842,7 +897,7 @@ export const tools = [
   },
   {
     name: "wpp.apply_table_format",
-    description: "Apply a structured table format object to a WPS Writer table without changing cell text.",
+    description: "Apply a structured table format object to a WPS Writer table without changing cell text. cells[].format accepts the same nested groups and flat aliases (bold, fontColor, horizontalAlignment, shadingColor, ...) as wpp.apply_cell_format; unknown keys are reported in unknownFields/unsupportedFields.",
     inputSchema: { type: "object", properties: { sessionId: { type: "string" }, tableIndex: { type: "number" }, format: tableFormatSchema }, required: ["tableIndex", "format"], additionalProperties: false },
   },
   {
