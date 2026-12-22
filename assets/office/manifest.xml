@@ -23,7 +23,7 @@
     </Sets>
   </Requirements>
   <DefaultSettings>
-    <SourceLocation DefaultValue="https://localhost:40261/addin/taskpane.html?v=20261212-office-identity.2" />
+    <SourceLocation DefaultValue="https://localhost:40261/addin/taskpane.html?v=20261222-merge-cells.1" />
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
   <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
@@ -108,7 +108,7 @@
         <bt:Image id="Icon.80" DefaultValue="https://localhost:40261/addin/assets/icon-80.png?v=20261212-minimal.1" />
       </bt:Images>
       <bt:Urls>
-        <bt:Url id="Taskpane.Url" DefaultValue="https://localhost:40261/addin/taskpane.html?v=20261212-office-identity.2" />
+        <bt:Url id="Taskpane.Url" DefaultValue="https://localhost:40261/addin/taskpane.html?v=20261222-merge-cells.1" />
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="Tab.Label" DefaultValue="DSH 连接器" />

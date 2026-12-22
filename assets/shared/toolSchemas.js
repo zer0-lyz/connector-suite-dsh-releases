@@ -285,6 +285,35 @@ export const tools = [
     },
   },
   {
+    name: "et.merge_cells",
+    description: "Merge a WPS Spreadsheet range and verify the merged region by native readback (Range.MergeArea). Fails with MERGE_OVERLAP when the requested range partially overlaps an existing merged region; an exactly already-merged range returns alreadyMerged=true. Values/formulas outside the top-left cell are reported in droppedCells/warnings (center optionally centers the merged area). Row/column indexes and A1 output use indexBase 1.",
+    inputSchema: {
+      type: "object",
+      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, address: { type: "string" }, center: { type: "boolean" } },
+      required: ["address"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "et.unmerge_cells",
+    description: "Unmerge a WPS Spreadsheet range and verify by native readback that no merged region remains in the range. Returns unmergedCells and remainingMergedCells.",
+    inputSchema: {
+      type: "object",
+      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, address: { type: "string" }, maxCells: { type: "number" } },
+      required: ["address"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "et.read_merged_cells",
+    description: "Read merged-cell regions of a WPS Spreadsheet range (used before merge to detect conflicts). Returns mergedCells with A1 address, row/column bounds/rowSpan/columnSpan (indexBase 1), complete/truncated flags, partial/partialCount/partialMergedCells for regions extending outside the scanned range, and a scan summary; scanning is bounded by maxCells.",
+    inputSchema: {
+      type: "object",
+      properties: { sessionId: { type: "string" }, sheetName: { type: "string" }, address: { type: "string" }, maxCells: { type: "number" } },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "et.read_format_sample",
     description: "Read selected WPS Spreadsheet cell formats for specific addresses and fields without scanning a whole range. Each cells[] entry must carry address (e.g. [{\"address\":\"A1\"}]); fields are flat top-level format names (e.g. bold, fontSize, fillColor, numberFormat, horizontalAlignment) — nested names like font.bold are not read and should not be passed.",
     inputSchema: {
@@ -838,7 +867,7 @@ export const tools = [
   },
   {
     name: "wpp.merge_table_cells",
-    description: "Merge a rectangular cell range in a WPS Writer table.",
+    description: "Merge a rectangular cell range in a WPS Writer table (row/column indexes are 1-based; tableIndex follows the legacy tableIndex convention of this merge family). Preflights overlap (MERGE_OVERLAP) and verifies the merged region and preserved non-empty cell text through WordOpenXML when available; returns verified/complete/readMethod/warnings.",
     inputSchema: {
       type: "object",
       properties: { sessionId: { type: "string" }, tableIndex: { type: "number" }, startRow: { type: "number" }, startColumn: { type: "number" }, endRow: { type: "number" }, endColumn: { type: "number" } },
@@ -952,13 +981,27 @@ export const tools = [
   },
   {
     name: "wpp.read_merged_cells",
-    description: "Read merged-cell regions from a WPS Writer table when exposed by the host.",
+    description: "Read merged-cell regions from a WPS Writer table (1-based row/column output, indexBase 1). Uses WordOpenXML when available (verified=true, complete=true); otherwise falls back to cell probing with verified=false and complete=false. Returns mergedCells, count and partial=false metadata.",
     inputSchema: { type: "object", properties: { sessionId: { type: "string" }, tableIndex: { type: "number" } }, required: ["tableIndex"], additionalProperties: false },
   },
   {
     name: "wpp.apply_merged_cells",
-    description: "Apply merged-cell regions to a WPS Writer table.",
+    description: "Apply multiple merged-cell regions to a WPS Writer table. Each region is verified individually and returned in results[] with ok/verified/error; one failure does not abort the others. Top-level verified is false unless every item was confirmed by native readback.",
     inputSchema: { type: "object", properties: { sessionId: { type: "string" }, tableIndex: { type: "number" }, mergedCells: { type: "array", items: { type: "object", additionalProperties: true } } }, required: ["tableIndex", "mergedCells"], additionalProperties: false },
+  },
+  {
+    name: "wpp.unmerge_table_cells",
+    description: "Unmerge WPS Writer table cells. Specify mergedCells (array of {startRow,startColumn,endRow,endColumn}, 1-based), a start/end rectangle, or all=true. Splits only fully matching merged regions; a rectangle cutting an existing merged region returns UNMERGE_PARTIAL_REGION. Returns per-item results and verifies with WordOpenXML.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }, tableIndex: { type: "number" },
+        startRow: { type: "number" }, startColumn: { type: "number" }, endRow: { type: "number" }, endColumn: { type: "number" },
+        mergedCells: { type: "array", items: { type: "object", additionalProperties: true } },
+        all: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "wpp.insert_image",

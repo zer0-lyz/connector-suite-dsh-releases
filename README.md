@@ -1,7 +1,8 @@
 # Connector Suite · DSH 插件形态
-> **发行仓库说明**：本仓库只包含发行包中的可读源码和资源，不含私有开发历史（开发仓库保持私有）。当前源码对应 **v0.3.8**，自 v0.3.3 起适用个人非商业许可（见下方「许可 / License」与 [LICENSE](./LICENSE)）。
+
+> **发行仓库说明**：本仓库只包含发行包中的可读源码和资源，不含私有开发历史（开发仓库保持私有）。当前源码对应 **v0.3.9**，自 v0.3.3 起适用个人非商业许可（见下方「许可 / License」与 [LICENSE](./LICENSE)）。
 >
-> 下载安装包：[v0.3.8](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.3.8) · [v0.3.3](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.3.3) · [v0.2.4 历史测试包（MIT）](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.4)。v0.2.5 及更早版本依 MIT 发布，既有权利不受后续版本许可变更影响（历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)）。首次配置可能需要手动信任证书和加载项，请先在测试副本中使用。
+> 下载安装包：[v0.3.9](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.3.9) · [v0.3.8](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.3.8) · [v0.3.3](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.3.3) · [v0.2.4 历史测试包（MIT）](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.4)。v0.2.5 及更早版本依 MIT 发布，既有权利不受后续版本许可变更影响（历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)）。首次配置可能需要手动信任证书和加载项，请先在测试副本中使用。
 
 
 ## 许可 / License
@@ -32,6 +33,17 @@
 ## 安装
 
 在 DSH「插件 → 添加插件」选择本地 bundle 目录，或在正式上架后从市场安装。安装后完全重启 DSH，并通过面板的一键配置注册 WPS 加载项；必要时按宿主提示信任并重启 WPS。当前私有仓及市场上架状态需以实际发布为准。
+
+### 安装、升级与重启（v0.3.9）
+
+本仓库没有需要运行的构建脚本（纯 ESM + 静态资源）；发行时在开发仓根目录执行 `npm pack`，得到 `local-connector-suite-dsh-0.3.9.tgz`，解压后通过 DSH「插件 → 添加插件」添加本地 bundle 目录（或按市场/链接安装方式）。
+
+升级步骤：
+
+1. 保留原 `~/.local/share/connector-suite-dsh/runtime/`（绑定与对话状态不会随版本变化；不要删除）。如使用本地 clone，更新到 v0.3.9 并重新打包/替换 bundle。
+2. **完全退出并重启 DSH**（菜单退出或 `Cmd+Q`/关闭进程，不是刷新页面）：DSH 启动时才加载插件代码与工具白名单；本版新增 10 个工具、文档工具总数 190，未重启时旧进程看不到新工具，也可能仍返回 `Unsupported command`。
+3. 重启后 WPS 侧 `pane.html`/`runtime.html` 的脚本缓存标记已更新为 `20261222-dsh.1`，重新打开 WPS 或重启 WPS 让加载项载入新 `main.js`。Office 侧 `taskpane.js` 与 `assets/office/manifest.xml` 的缓存标记已更新为 `20261222-merge-cells.1`；安装时 manifest 会复制到加载项目录，因此之前注册过 Office 加载项的环境建议重跑一次「一键配置」刷新清单，再关闭并重开 Office 任务窗格。
+4. 文档绑定数据不需要重新绑定；若未注册过 Office 加载项或证书丢失，按面板「一键配置」与信任提示处理。
 
 ### 换机器要改什么
 
@@ -156,20 +168,22 @@ curl -H "x-connector-token: <上一步返回的 token>" \
 
 ## 工具
 
-登记进 DSH 对话的文档工具共 180 个，按 `documentTools.js` 里的 `ALLOWED` 白名单放行，全部以 `connector_suite_` 前缀注册。白名单只收录两侧加载项里真的有 `command.toolName` 分支的能力：宣告了但没有处理器的工具一旦登记，DSH 里能调到、发到加载项必抛 `Unsupported command`，所以不放行。
+登记进 DSH 对话的文档工具共 190 个，按 `documentTools.js` 里的 `ALLOWED` 白名单放行，全部以 `connector_suite_` 前缀注册。白名单只收录两侧加载项里真的有 `command.toolName` 分支的能力：宣告了但没有处理器的工具一旦登记，DSH 里能调到、发到加载项必抛 `Unsupported command`，所以不放行。
 
 | 族 | 数量 | 例子 |
 |---|---|---|
-| `connector_suite_et_*` WPS 表格 | 27 | `connector_suite_et_read_range` `connector_suite_et_write_blocks` `connector_suite_et_format_range` |
-| `connector_suite_wpp_*` WPS 文字 | 91 | `connector_suite_wpp_read_document_text` `connector_suite_wpp_insert_text` `connector_suite_wpp_apply_style` |
-| `connector_suite_excel_*` Excel | 31 | `connector_suite_excel_read_range` `connector_suite_excel_write_blocks` `connector_suite_excel_format_range` |
-| `connector_suite_word_*` Word | 31 | `connector_suite_word_read_tables` `connector_suite_word_insert_text` `connector_suite_word_format_paragraphs` |
+| `connector_suite_et_*` WPS 表格 | 30 | `connector_suite_et_read_range` `connector_suite_et_write_blocks` `connector_suite_et_format_range` |
+| `connector_suite_wpp_*` WPS 文字 | 92 | `connector_suite_wpp_read_document_text` `connector_suite_wpp_insert_text` `connector_suite_wpp_apply_style` |
+| `connector_suite_excel_*` Excel | 34 | `connector_suite_excel_read_range` `connector_suite_excel_write_blocks` `connector_suite_excel_format_range` |
+| `connector_suite_word_*` Word | 34 | `connector_suite_word_read_tables` `connector_suite_word_insert_text` `connector_suite_word_format_paragraphs` |
 | `connector_suite_*` 插件自带 | 6 | `connector_suite_list_documents` `connector_suite_bind_document` |
 
-随包的两份工具定义（`assets/shared/toolSchemas.js` 136 条、`officeToolSchemas.js` 92 条，共 228 条）比白名单多 49 条，分两类，都不放行：
+随包的两份工具定义（`assets/shared/toolSchemas.js` 141 条、`officeToolSchemas.js` 98 条，共 239 条）比白名单多 49 条，分两类，都不放行：
 
 - **加载项没有实现**：表格格式模板的保存 / 列出 / 应用 / 删除（`wpp.*` 与 `word.*` 各 4 条）、`word.capture_table_format`、`wpp.apply_table_settings`。
 - **面板与同步编排**：`office.*` 25 条（项目 / 线程绑定、Excel↔Word 数据源与表同步、Agent 指令收发）和 `wps.*` 13 条（`wps.batch`、`wps.open_pane`、`wps.save_binding` 等）。这些由 DSH 侧发起，加载项面板不做入口。
+
+**合并单元格工具（v0.3.9 补齐）。** 四端各补齐三件套：`et.merge_cells` / `et.unmerge_cells` / `et.read_merged_cells`、`wpp.merge_table_cells` / `wpp.unmerge_table_cells` / `wpp.read_merged_cells`（后两件套中 `read_merged_cells` 与 `apply_merged_cells` 由旧版升级，`unmerge_table_cells` 为新增）、`excel.merge_cells` / `excel.unmerge_cells` / `excel.read_merged_cells`、`word.merge_table_cells` / `word.unmerge_table_cells` / `word.read_merged_cells`（DSH 注册名把点换成下划线并加 `connector_suite_` 前缀）。旧工具 `et.format_range`、`excel.format_range` 的 `merge` / `unmerge` 参数和 `wpp.merge_table_cells` / `wpp.apply_merged_cells` 继续兼容。约定：WPS 表格 ET、WPS 文字 WPP 与 Excel 的表格坐标对用户为 1-based（返回 `indexBase: 1`）；Word 保持其原有 0-based 索引（返回 `indexBase: 0`）。合并前检查与其他合并区的部分重叠并返回 `MERGE_OVERLAP`（不静默破坏）；Excel 合并多个非空单元格默认拒绝（`MERGE_WOULD_DISCARD_VALUES`），传 `allowDataLoss: true` 才丢弃并列出 `discardedCells`；WPS 文字与 Word 保留左上角值与既有单元格内容，合并前读取 `beforeTexts`，合并后回读 `mergedText`（Word）并列出缺失的 `missingTexts`、以 `contentPreserved` 标记是否保留。WPS 表格切穿已有合并区去合并返回 `UNMERGE_PARTIAL_REGION`；Excel/Word 部分切穿按原合并区边界拒绝并逐项报错（Excel 报 `UNMERGE_PARTIAL_REGION`，Word 对部分切穿返回含 error 的逐项结果且 `verified: false`）。合并后通过宿主原生读回（ET `MergeArea`、WPP OOXML、Excel `getMergedAreasOrNullObject`、Word OOXML）确认；Excel 需 ExcelApi 1.13，旧宿主不支持时返回 `HOST_UNSUPPORTED`。`read_merged_cells` 在当前范围内列出完整合并区，并在结果中给出 `partial` / `partialCount` / `partialMergedCells` 标记超出当前扫描范围的合并区。**未在四个真实宿主上验证**（本次仅 Node mock 自动化测试），首次使用请在小样例副本上按宿主分别复验。
 
 **无前缀别名默认不注册。** 同一份能力同时以 `mcp__connectors__*`、`connector_suite_*`、无前缀别名三份注入时，单次请求的工具数会突破上游模型的 1000 上限（实测 zai 返回 `400 code 1214`），整轮请求失败——无前缀别名是纯冗余，所以默认不登记。需要旧名字时在插件配置里设 `registerLegacyAliases: true` 打开。
 
@@ -198,12 +212,12 @@ curl -H "x-connector-token: <上一步返回的 token>" \
 | `setupTool.js` | 配置工具 |
 | `statusTool.js` | 状态查询工具 |
 | `bindTools.js` | 列文档 / 绑定 / 解绑工具 |
-| `documentTools.js` | 180 个文档工具的登记与撞名跳过 |
+| `documentTools.js` | 190 个文档工具的登记与撞名跳过 |
 | `paneRoutes.js` | 侧边栏面板接口 |
 | `client.js` | 侧边栏面板前端 |
 | `skills/` | 三个独立技能：`connector-suite-dsh` / `connector-suite-dsh-wps` / `connector-suite-dsh-office` |
-| `assets/shared/toolSchemas.js` | 135 条 WPS 工具定义（随包分发） |
-| `assets/shared/officeToolSchemas.js` | 92 条 Office 工具定义（随包分发） |
+| `assets/shared/toolSchemas.js` | 141 条 WPS 工具定义（随包分发） |
+| `assets/shared/officeToolSchemas.js` | 98 条 Office 工具定义（随包分发） |
 | `assets/office/manifest.xml` | Office 加载项清单模板 |
 | `assets/office-addin/` | Office 加载项任务窗格页面（`taskpane.html/js/css` 等） |
 

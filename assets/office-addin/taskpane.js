@@ -4,7 +4,7 @@
 // 绑定、授权、表格同步、表格格式、Agent 对话全部由 DSH 侧发起，这里不再提供任何入口，
 // 也不保存任何连接配置——接口地址固定取当前页面 origin。
 const OFFICE_CONNECTOR_CLIENT_VERSION = "0.1.0";
-const OFFICE_CONNECTOR_CLIENT_BUILD = "20261212-office-identity.1";
+const OFFICE_CONNECTOR_CLIENT_BUILD = "20261222-merge-cells.1";
 
 // 面板上只有四个展示节点和一个刷新按钮。
 const statusNode = document.getElementById("status");
@@ -238,6 +238,9 @@ function capabilitiesForHost() {
       "excel.read_named_range",
       "excel.write_range",
       "excel.format_range",
+      "excel.merge_cells",
+      "excel.unmerge_cells",
+      "excel.read_merged_cells",
       "excel.get_column_widths",
       "excel.autofit_columns",
       "excel.apply_report_table_preset",
@@ -288,6 +291,9 @@ function capabilitiesForHost() {
       "word.format_image",
       "word.delete_image",
       "word.format_table",
+      "word.merge_table_cells",
+      "word.unmerge_table_cells",
+      "word.read_merged_cells",
       "word.set_paragraph",
       "word.format_paragraphs",
       "word.apply_document_preset",
@@ -1202,6 +1208,325 @@ async function excelFormatRange(input) {
       columnWidthUnit: columnWidthInfo?.columnWidthUnit,
       appliedColumnWidth: columnWidthInfo?.appliedColumnWidth,
       formatted: true,
+    };
+  });
+}
+
+function excelWorksheetForInput(context, input = {}) {
+  return input.sheetName
+    ? context.workbook.worksheets.getItem(input.sheetName)
+    : context.workbook.worksheets.getActiveWorksheet();
+}
+function splitExcelAreaAddressList(address = "") {
+  const text = String(address || "").trim();
+  if (!text) return [];
+  const parts = [];
+  let current = "";
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "'") quoted = !quoted;
+    if (char === "," && !quoted) {
+      if (current.trim()) parts.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+function parseExcelA1RangeRect(address = "") {
+  const raw = String(address || "").trim();
+  if (!raw) return null;
+  const bangIndex = raw.lastIndexOf("!");
+  const local = (bangIndex >= 0 ? raw.slice(bangIndex + 1) : raw).replace(/\$/g, "").replace(/\s+/g, "");
+  const pieces = local.split(":");
+  const parseCell = (token) => {
+    const match = /^([A-Z]+)(\d+)$/i.exec(token);
+    if (!match) return null;
+    let column = 0;
+    for (const char of match[1].toUpperCase()) column = column * 26 + (char.charCodeAt(0) - 64);
+    const row = Number(match[2]);
+    if (!Number.isFinite(row) || row < 1 || column < 1) return null;
+    return { row, column };
+  };
+  const first = parseCell(pieces[0]);
+  const second = pieces.length > 1 ? parseCell(pieces[1]) : first;
+  if (!first || !second) return null;
+  const startRow = Math.min(first.row, second.row);
+  const endRow = Math.max(first.row, second.row);
+  const startColumn = Math.min(first.column, second.column);
+  const endColumn = Math.max(first.column, second.column);
+  return {
+    address: local,
+    startRow, startColumn, endRow, endColumn,
+    rowSpan: endRow - startRow + 1, columnSpan: endColumn - startColumn + 1,
+  };
+}
+function excelMergedAreasFromRangeAreas(merged, warnings = []) {
+  if (!merged || merged.isNullObject) return [];
+  const areas = [];
+  for (const address of splitExcelAreaAddressList(merged.address || "")) {
+    const rect = parseExcelA1RangeRect(address);
+    if (rect) areas.push(rect);
+    else warnings.push(`无法解析合并区域地址：${address}`);
+  }
+  areas.sort((a, b) => (a.startRow - b.startRow) || (a.startColumn - b.startColumn));
+  return areas;
+}
+function excelRectsOverlap(a = {}, b = {}) {
+  return Number(a.startRow) <= Number(b.endRow) && Number(a.endRow) >= Number(b.startRow)
+    && Number(a.startColumn) <= Number(b.endColumn) && Number(a.endColumn) >= Number(b.startColumn);
+}
+function excelRectsEqual(a = {}, b = {}) {
+  return Number(a.startRow) === Number(b.startRow) && Number(a.startColumn) === Number(b.startColumn)
+    && Number(a.endRow) === Number(b.endRow) && Number(a.endColumn) === Number(b.endColumn);
+}
+async function excelReadMergedCells(input = {}) {
+  return Excel.run(async (context) => {
+    const sheet = excelWorksheetForInput(context, input);
+    const range = input.address ? sheet.getRange(input.address) : sheet.getUsedRange();
+    range.load(["address", "rowCount", "columnCount"]);
+    if (typeof range.getMergedAreasOrNullObject !== "function") {
+      throw excelBatchError("HOST_UNSUPPORTED", "当前 Excel 版本不支持 getMergedAreasOrNullObject（需要 ExcelApi 1.13）。");
+    }
+    const merged = range.getMergedAreasOrNullObject();
+    if (!merged || typeof merged.load !== "function") {
+      throw excelBatchError("HOST_UNSUPPORTED", "当前 Excel 版本不支持 getMergedAreasOrNullObject（需要 ExcelApi 1.13）。");
+    }
+    merged.load(["address", "areaCount"]);
+    await context.sync();
+    const warnings = [];
+    const mergedCells = excelMergedAreasFromRangeAreas(merged, warnings).map((area) => ({
+      ...area, rowCount: area.rowSpan, columnCount: area.columnSpan,
+    }));
+    const scanRect = parseExcelA1RangeRect(String(range.address || input.address || ""));
+    const partialMergedCells = scanRect ? mergedCells.filter((area) => !(
+      area.startRow >= scanRect.startRow && area.endRow <= scanRect.endRow
+      && area.startColumn >= scanRect.startColumn && area.endColumn <= scanRect.endColumn
+    )) : [];
+    return {
+      host: "Excel",
+      sheetName: sheetNameFromRangeAddress(range.address) || input.sheetName || "active",
+      address: String(range.address || "").replace(/^.*!/, ""),
+      indexBase: 1,
+      mergedCells,
+      count: mergedCells.length,
+      mergedCount: mergedCells.length,
+      partial: partialMergedCells.length > 0,
+      partialCount: partialMergedCells.length,
+      partialMergedCells,
+      complete: true,
+      truncated: false,
+      verified: true,
+      readMethod: "getMergedAreasOrNullObject",
+      warnings,
+    };
+  });
+}
+async function excelMergeCells(input = {}) {
+  return Excel.run(async (context) => {
+    const sheet = excelWorksheetForInput(context, input);
+    const inputAddress = String(input.address || "").trim();
+    if (!inputAddress) throw excelBatchError("INVALID_ARGUMENT", "excel.merge_cells 需要 address。");
+    const range = sheet.getRange(inputAddress);
+    range.load(["address", "rowCount", "columnCount", "values"]);
+    if (typeof range.getMergedAreasOrNullObject !== "function") {
+      throw excelBatchError("HOST_UNSUPPORTED", "当前 Excel 版本不支持 getMergedAreasOrNullObject（需要 ExcelApi 1.13）。");
+    }
+    const mergedBefore = range.getMergedAreasOrNullObject();
+    if (!mergedBefore || typeof mergedBefore.load !== "function") {
+      throw excelBatchError("HOST_UNSUPPORTED", "当前 Excel 版本不支持 getMergedAreasOrNullObject（需要 ExcelApi 1.13）。");
+    }
+    mergedBefore.load(["address", "areaCount"]);
+    await context.sync();
+    const rect = parseExcelA1RangeRect(range.address || inputAddress);
+    if (!rect) throw excelBatchError("INVALID_ARGUMENT", "无法解析 address。", { address: inputAddress });
+    if (rect.rowSpan * rect.columnSpan < 2) {
+      throw excelBatchError("INVALID_ARGUMENT", "merge_cells 需要至少两个单元格的区域。", { address: rect.address });
+    }
+    const warnings = [];
+    const sheetName = sheetNameFromRangeAddress(range.address) || input.sheetName || "active";
+    const beforeAreas = excelMergedAreasFromRangeAreas(mergedBefore, warnings);
+    const overlapping = beforeAreas.filter((area) => excelRectsOverlap(area, rect));
+    const exact = overlapping.length === 1 && excelRectsEqual(overlapping[0], rect);
+    if (overlapping.length && !exact) {
+      throw excelBatchError("MERGE_OVERLAP", "请求区域与已有合并区域部分重叠，未尝试合并。", { address: rect.address, overlapping });
+    }
+    if (exact) {
+      let centered = false;
+      if (input.center === true) {
+        try {
+          range.format.horizontalAlignment = "Center";
+          range.format.load("horizontalAlignment");
+          await context.sync();
+          centered = String(range.format.horizontalAlignment || "").toLowerCase() === "center";
+        } catch (error) {
+          warnings.push(`合并后居中失败：${formatOfficeError(error)}`);
+        }
+        if (!centered) warnings.push("已请求合并后居中，但回读 horizontalAlignment 未确认为 Center。");
+      }
+      return {
+        host: "Excel", sheetName, address: rect.address, indexBase: 1,
+        merged: true, alreadyMerged: true, changed: false, verified: !input.center || centered, centered,
+        mergedCells: beforeAreas, count: beforeAreas.length, mergedCount: beforeAreas.length,
+        complete: true, truncated: false, readMethod: "getMergedAreasOrNullObject", warnings,
+      };
+    }
+    const values = Array.isArray(range.values) ? range.values : [];
+    const nonEmptyCells = [];
+    for (let rowIndex = 0; rowIndex < values.length; rowIndex += 1) {
+      const row = Array.isArray(values[rowIndex]) ? values[rowIndex] : [];
+      for (let columnIndex = 0; columnIndex < row.length; columnIndex += 1) {
+        const value = row[columnIndex];
+        if (value !== null && value !== undefined && value !== "") {
+          nonEmptyCells.push({ row: rect.startRow + rowIndex, column: rect.startColumn + columnIndex, value });
+        }
+      }
+    }
+    if (nonEmptyCells.length > 1 && input.allowDataLoss !== true) {
+      throw excelBatchError("MERGE_WOULD_DISCARD_VALUES", "目标区域包含多个非空单元格；合并会丢失左上角以外的内容。如需强制合并，请传 allowDataLoss=true。", { address: rect.address, nonEmptyCells });
+    }
+    const topLeftBefore = nonEmptyCells.find((cell) => cell.row === rect.startRow && cell.column === rect.startColumn)?.value
+      ?? values?.[0]?.[0] ?? null;
+    try {
+      range.merge(false);
+      await context.sync();
+    } catch (error) {
+      throw excelBatchError("MERGE_FAILED", `Excel failed to merge ${rect.address}: ${formatOfficeError(error)}`, { address: rect.address });
+    }
+    let centered = false;
+    if (input.center === true) {
+      try {
+        range.format.horizontalAlignment = "Center";
+        range.format.load("horizontalAlignment");
+      } catch (error) {
+        warnings.push(`合并后居中失败：${formatOfficeError(error)}`);
+      }
+    }
+    const mergedAfter = range.getMergedAreasOrNullObject();
+    mergedAfter.load(["address", "areaCount"]);
+    await context.sync();
+    if (input.center === true) {
+      try {
+        centered = String(range.format.horizontalAlignment || "").toLowerCase() === "center";
+      } catch (error) {
+        warnings.push(`合并后居中回读失败：${formatOfficeError(error)}`);
+      }
+      if (!centered) warnings.push("已请求合并后居中，但回读 horizontalAlignment 未确认为 Center。");
+    }
+    const afterAreas = excelMergedAreasFromRangeAreas(mergedAfter, warnings);
+    const observed = afterAreas.length === 1 && excelRectsEqual(afterAreas[0], rect);
+    if (!observed) warnings.push("合并后的原生回读未确认请求区域为一个合并区域。");
+    const verified = observed && (!input.center || centered);
+    return {
+      host: "Excel", sheetName, address: rect.address, indexBase: 1,
+      merged: observed, changed: true, verified, centered,
+      mergedCells: afterAreas, count: afterAreas.length, mergedCount: afterAreas.length,
+      complete: true, truncated: false, readMethod: "getMergedAreasOrNullObject",
+      topLeftBefore, discardedCells: nonEmptyCells.slice(1), warnings,
+    };
+  });
+}
+async function excelUnmergeCells(input = {}) {
+  return Excel.run(async (context) => {
+    const sheet = excelWorksheetForInput(context, input);
+    const sheetName = input.sheetName || "";
+    const warnings = [];
+    const items = [];
+    if (Array.isArray(input.mergedCells) && input.mergedCells.length) {
+      for (const entry of input.mergedCells) {
+        const address = typeof entry === "string" ? entry : entry?.address;
+        if (address) items.push({ requestedAddress: String(address), asObject: true });
+      }
+    } else if (input.all === true) {
+      const used = sheet.getUsedRange();
+      used.load(["address"]);
+      if (typeof used.getMergedAreasOrNullObject !== "function") {
+        throw excelBatchError("HOST_UNSUPPORTED", "当前 Excel 版本不支持 getMergedAreasOrNullObject（需要 ExcelApi 1.13）。");
+      }
+      const merged = used.getMergedAreasOrNullObject();
+      merged.load(["address", "areaCount"]);
+      await context.sync();
+      const areas = excelMergedAreasFromRangeAreas(merged, warnings);
+      if (!areas.length) {
+        return {
+          host: "Excel", sheetName: sheetNameFromRangeAddress(used.address) || sheetName || "active",
+          indexBase: 1, unmerged: false, changed: false, alreadyUnmerged: true, verified: true,
+          unmergedCount: 0, unmergedCells: [], remainingMergedCells: [],
+          complete: true, truncated: false, results: [], warnings,
+        };
+      }
+      items.push({ requestedAddress: String(used.address || "").replace(/^.*!/, ""), all: true });
+    } else if (input.address) {
+      for (const address of splitExcelAreaAddressList(input.address)) items.push({ requestedAddress: address });
+    } else {
+      throw excelBatchError("INVALID_ARGUMENT", "excel.unmerge_cells 需要 address、mergedCells 或 all=true。");
+    }
+    const results = [];
+    const unmergedCells = [];
+    for (const item of items) {
+      let beforeRange;
+      try {
+        beforeRange = sheet.getRange(item.requestedAddress);
+        beforeRange.load(["address", "rowCount", "columnCount"]);
+        if (typeof beforeRange.getMergedAreasOrNullObject !== "function") {
+          results.push({ address: item.requestedAddress, ok: false, verified: false, error: "HOST_UNSUPPORTED", message: "当前 Excel 版本不支持 getMergedAreasOrNullObject（需要 ExcelApi 1.13）。" });
+          continue;
+        }
+        const mergedBefore = beforeRange.getMergedAreasOrNullObject();
+        mergedBefore.load(["address", "areaCount"]);
+        await context.sync();
+        const rect = parseExcelA1RangeRect(beforeRange.address || item.requestedAddress);
+        if (!rect) {
+          results.push({ address: item.requestedAddress, ok: false, verified: false, error: "INVALID_ARGUMENT", message: "无法解析地址。" });
+          continue;
+        }
+        const areas = excelMergedAreasFromRangeAreas(mergedBefore, warnings);
+        const partial = areas.filter((area) => !(
+          area.startRow >= rect.startRow && area.endRow <= rect.endRow
+          && area.startColumn >= rect.startColumn && area.endColumn <= rect.endColumn
+        ));
+        if (partial.length) {
+          results.push({ address: rect.address, ok: false, verified: false, error: "UNMERGE_PARTIAL_REGION", message: "请求区域切穿了已有合并区域，请指定完整合并区域。", overlapping: partial });
+          continue;
+        }
+        if (!areas.length) {
+          results.push({ address: rect.address, ok: true, verified: true, alreadyUnmerged: true, changed: false, unmergedCells: [] });
+          continue;
+        }
+        try {
+          beforeRange.unmerge();
+          await context.sync();
+        } catch (error) {
+          results.push({ address: rect.address, ok: false, verified: false, error: "UNMERGE_FAILED", message: formatOfficeError(error) });
+          continue;
+        }
+        const mergedAfter = beforeRange.getMergedAreasOrNullObject();
+        mergedAfter.load(["address", "areaCount"]);
+        await context.sync();
+        const remaining = excelMergedAreasFromRangeAreas(mergedAfter, warnings);
+        const verified = remaining.length === 0;
+        if (!verified) warnings.push(`取消合并后 ${rect.address} 仍读到 ${remaining.length} 个合并区域。`);
+        results.push({
+          address: rect.address, ok: true, verified, changed: true, alreadyUnmerged: false,
+          unmergedCells: areas, remainingMergedCells: remaining,
+          remainingMergedCount: remaining.length,
+        });
+        unmergedCells.push(...areas);
+      } catch (error) {
+        results.push({ address: item.requestedAddress, ok: false, verified: false, error: error.code || "UNMERGE_FAILED", message: formatOfficeError(error) });
+      }
+    }
+    const unmergedCount = results.filter((item) => item.ok && !item.alreadyUnmerged).reduce((total, item) => total + (item.unmergedCells?.length || 0), 0);
+    const allVerified = results.length > 0 && results.every((item) => item.verified === true);
+    const remainingMergedCells = results.flatMap((item) => item.remainingMergedCells || []);
+    return {
+      host: "Excel", sheetName, indexBase: 1,
+      unmerged: unmergedCount > 0, changed: unmergedCount > 0, verified: allVerified,
+      unmergedCount, unmergedCells, remainingMergedCells, remainingMergedCount: remainingMergedCells.length,
+      complete: true, truncated: false, results, warnings,
     };
   });
 }
@@ -7770,6 +8095,325 @@ async function wordFormatTable(input = {}) {
   };
 }
 
+function parseWordTableMergedRegionsFromOoxml(ooxml = "") {
+  const tableXml = extractWordTableOoxml(ooxml);
+  if (!tableXml) return null;
+  const rows = tableXml.match(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/g) || [];
+  const regions = [];
+  const warnings = [];
+  let activeVertical = new Map();
+  let rowCount = 0;
+  let columnCount = 0;
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const cells = rows[rowIndex].match(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/g) || [];
+    let columnIndex = 0;
+    const nextActiveVertical = new Map();
+    for (const cellXml of cells) {
+      const tcPr = /<w:tcPr\b[^>]*>([\s\S]*?)<\/w:tcPr>/.exec(cellXml)?.[1] || "";
+      const gridSpanMatch = /<w:gridSpan\b[^>]*?\/?>/.exec(tcPr);
+      const gridSpanAttrs = gridSpanMatch ? parseXmlAttributes(gridSpanMatch[0]) : {};
+      const span = Math.max(1, Number(gridSpanAttrs["w:val"] ?? gridSpanAttrs.val) || 1);
+      const vMergeMatch = /<w:vMerge\b[^>]*?\/?>/.exec(tcPr);
+      const vMergeAttrs = vMergeMatch ? parseXmlAttributes(vMergeMatch[0]) : {};
+      const vValue = String(vMergeAttrs["w:val"] ?? vMergeAttrs.val ?? "").toLowerCase();
+      const isRestart = Boolean(vMergeMatch) && vValue === "restart";
+      const isContinue = Boolean(vMergeMatch) && !isRestart;
+      if (isRestart) {
+        const region = {
+          startRow: rowIndex, startColumn: columnIndex,
+          endRow: rowIndex, endColumn: columnIndex + span - 1,
+          rowSpan: 1, columnSpan: span,
+        };
+        regions.push(region);
+        activeVertical.set(columnIndex, region);
+        nextActiveVertical.set(columnIndex, region);
+      } else if (isContinue) {
+        const region = activeVertical.get(columnIndex);
+        if (region) {
+          if (span !== region.columnSpan) warnings.push(`第 ${rowIndex + 1} 行第 ${columnIndex + 1} 列的纵向合并跨度（${span}）与起始行（${region.columnSpan}）不一致。`);
+          region.endRow = rowIndex;
+          region.rowSpan = region.endRow - region.startRow + 1;
+          nextActiveVertical.set(columnIndex, region);
+        } else {
+          warnings.push(`第 ${rowIndex + 1} 行第 ${columnIndex + 1} 列存在没有 restart 起点的 vMerge 续行。`);
+        }
+      } else if (span > 1) {
+        regions.push({
+          startRow: rowIndex, startColumn: columnIndex,
+          endRow: rowIndex, endColumn: columnIndex + span - 1,
+          rowSpan: 1, columnSpan: span,
+        });
+      }
+      columnIndex += span;
+    }
+    activeVertical = nextActiveVertical;
+    rowCount = Math.max(rowCount, rowIndex + 1);
+    columnCount = Math.max(columnCount, columnIndex);
+  }
+  regions.sort((a, b) => (a.startRow - b.startRow) || (a.startColumn - b.startColumn));
+  return { regions, warnings, rowCount, columnCount };
+}
+async function getWordTableOoxmlState(context, table, tableIndex, warnings) {
+  const label = `table ${tableIndex ?? ""}`.trim();
+  try {
+    if (typeof table?.load === "function") table.load(["rowCount", "columnCount", "values"]);
+  } catch (error) {
+    warnings.push(`${label}.load: ${formatOfficeError(error)}`);
+  }
+  requestWordTableOoxml(table, warnings, label);
+  await context.sync();
+  const ooxml = readCachedWordTableOoxml(table);
+  const parsed = parseWordTableMergedRegionsFromOoxml(ooxml);
+  const shape = typeof readWordTableShape === "function" ? readWordTableShape(table, warnings, label) : {};
+  const rowCount = parsed?.rowCount || Number(shape?.rowCount || 0);
+  const columnCount = parsed?.columnCount || Number(shape?.columnCount || 0);
+  if (!parsed) warnings.push("Word 表格没有返回可解析的 WordOpenXML；无法权威确认合并区域。");
+  return {
+    ooxml, parsed, rowCount, columnCount,
+    mergedCells: parsed ? parsed.regions.slice() : [],
+    complete: Boolean(parsed),
+    verified: Boolean(parsed),
+    readMethod: "table.getRange().getOoxml()",
+    warnings: parsed ? [...(parsed.warnings || [])] : [],
+  };
+}
+function wordMergeIndex(value, field) {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0) {
+    throw wordBatchError("INVALID_ARGUMENT", `${field} 必须是非负整数（Word 表格行列索引从 0 开始）。`, { field, value });
+  }
+  return number;
+}
+async function wordReadMergedCells(input = {}) {
+  return Word.run(async (context) => {
+    const warnings = [];
+    const target = await getWordTableTarget(context, input, warnings);
+    if (!target.table) {
+      return {
+        host: "Word", found: false, tableIndex: target.tableIndex ?? null, indexBase: 0,
+        mergedCells: [], count: 0, mergedCount: 0, partial: false, partialCount: 0, partialMergedCells: [], complete: false, truncated: false,
+        verified: false, readMethod: null, warnings,
+      };
+    }
+    const state = await getWordTableOoxmlState(context, target.table, target.tableIndex, warnings);
+    warnings.push(...(state.warnings || []));
+    return {
+      host: "Word", found: true, tableIndex: target.tableIndex ?? 0, indexBase: 0,
+      mergedCells: state.mergedCells, count: state.mergedCells.length, mergedCount: state.mergedCells.length,
+      partial: false, partialCount: 0, partialMergedCells: [],
+      complete: state.complete, truncated: false, verified: state.verified, readMethod: state.readMethod,
+      rowCount: state.rowCount, columnCount: state.columnCount, warnings,
+    };
+  });
+}
+async function wordReadTableCellsForMerge(context, table, rect, warnings, label) {
+  const entries = [];
+  for (let row = rect.startRow; row <= rect.endRow; row += 1) {
+    for (let column = rect.startColumn; column <= rect.endColumn; column += 1) {
+      const cell = getWordTableCell(table, row, column, warnings, `${label}[${row},${column}]`);
+      const range = getWordTableCellRange(cell, warnings, `${label}[${row},${column}]`);
+      if (range?.load) {
+        try { range.load("text"); } catch (error) { warnings.push(`${label}[${row},${column}].load: ${formatOfficeError(error)}`); }
+      }
+      entries.push({ row, column, cell, range });
+    }
+  }
+  await context.sync();
+  return entries.map((entry) => ({
+    row: entry.row, column: entry.column, cell: entry.cell,
+    text: String(entry.range?.text ?? ""),
+  }));
+}
+async function wordMergeTableCells(input = {}) {
+  return Word.run(async (context) => {
+    const warnings = [];
+    const target = await getWordTableTarget(context, input, warnings);
+    if (!target.table) throw wordBatchError("TABLE_NOT_FOUND", "No Word table found for merge.", { warnings });
+    const startRow = wordMergeIndex(input.startRow, "startRow");
+    const startColumn = wordMergeIndex(input.startColumn, "startColumn");
+    const endRow = wordMergeIndex(input.endRow, "endRow");
+    const endColumn = wordMergeIndex(input.endColumn, "endColumn");
+    if (endRow < startRow || endColumn < startColumn) {
+      throw wordBatchError("INVALID_ARGUMENT", "merge end cell must be after start cell.", { startRow, startColumn, endRow, endColumn });
+    }
+    const before = await getWordTableOoxmlState(context, target.table, target.tableIndex, warnings);
+    warnings.push(...(before.warnings || []));
+    if (before.rowCount > 0 && (endRow >= before.rowCount || endColumn >= before.columnCount)) {
+      throw wordBatchError("INVALID_ARGUMENT", "merge cell index out of table bounds.", { tableIndex: target.tableIndex, rowCount: before.rowCount, columnCount: before.columnCount, startRow, startColumn, endRow, endColumn });
+    }
+    const rect = { startRow, startColumn, endRow, endColumn, rowSpan: endRow - startRow + 1, columnSpan: endColumn - startColumn + 1 };
+    const beforeAreas = before.mergedCells;
+    const overlapping = beforeAreas.filter((area) => (
+      area.startRow <= rect.endRow && area.endRow >= rect.startRow
+      && area.startColumn <= rect.endColumn && area.endColumn >= rect.startColumn
+    ));
+    const exact = overlapping.length === 1 && (
+      overlapping[0].startRow === rect.startRow && overlapping[0].startColumn === rect.startColumn
+      && overlapping[0].endRow === rect.endRow && overlapping[0].endColumn === rect.endColumn
+    );
+    if (overlapping.length && !exact) {
+      throw wordBatchError("MERGE_OVERLAP", "请求区域与已有合并区域部分重叠，未尝试合并。", { tableIndex: target.tableIndex, target: rect, overlapping });
+    }
+    if (exact) {
+      return {
+        host: "Word", tableIndex: target.tableIndex ?? 0, indexBase: 0, ...rect,
+        merged: true, changed: false, alreadyMerged: true, verified: before.verified,
+        mergedCells: beforeAreas, count: beforeAreas.length, mergedCount: beforeAreas.length,
+        complete: before.complete, truncated: false, readMethod: before.readMethod, warnings,
+      };
+    }
+    if (before.complete && beforeAreas.some((area) => area.startRow <= endRow && area.endRow >= startRow && area.startColumn <= endColumn && area.endColumn >= startColumn)) {
+      throw wordBatchError("MERGE_OVERLAP", "请求区域与已有合并区域重叠。", { tableIndex: target.tableIndex, target: rect });
+    }
+    const beforeTexts = await wordReadTableCellsForMerge(context, target.table, rect, warnings, "cell");
+    const startCell = getWordTableCell(target.table, startRow, startColumn, warnings, "merge.start");
+    const endCell = getWordTableCell(target.table, endRow, endColumn, warnings, "merge.end");
+    if (!startCell || !endCell || typeof startCell.merge !== "function") {
+      throw wordBatchError("HOST_UNSUPPORTED", "当前 Word 版本不支持 TableCell.merge，无法合并表格单元格。", { tableIndex: target.tableIndex, target: rect });
+    }
+    try {
+      startCell.merge(endCell);
+      await context.sync();
+    } catch (error) {
+      throw wordBatchError("MERGE_FAILED", `Word failed to merge table cells: ${formatOfficeError(error)}`, { tableIndex: target.tableIndex, target: rect });
+    }
+    const after = await getWordTableOoxmlState(context, target.table, target.tableIndex, warnings);
+    warnings.push(...(after.warnings || []));
+    const observed = after.mergedCells.find((area) => (
+      area.startRow === rect.startRow && area.startColumn === rect.startColumn
+      && area.endRow === rect.endRow && area.endColumn === rect.endColumn
+    )) || null;
+    let mergedText = "";
+    const anchorCell = getWordTableCell(target.table, startRow, startColumn, warnings, "merge.after.anchor");
+    const anchorRange = getWordTableCellRange(anchorCell, warnings, "merge.after.anchor");
+    if (anchorRange?.load) {
+      try { anchorRange.load("text"); } catch (error) { warnings.push(`merge.after.anchor.load: ${formatOfficeError(error)}`); }
+    }
+    await context.sync();
+    mergedText = String(anchorRange?.text ?? "");
+    const nonEmptyBefore = beforeTexts.filter((item) => item.text.trim() !== "");
+    const missingTexts = nonEmptyBefore.filter((item) => !mergedText.includes(item.text));
+    const contentPreserved = missingTexts.length === 0;
+    if (!contentPreserved) warnings.push(`合并后回读的单元格文本缺少 ${missingTexts.length} 个原有非空单元格内容。`);
+    if (!after.verified) warnings.push("WordOpenXML 不可用或不可解析，未能完成权威回读确认。");
+    const verified = after.verified && Boolean(observed) && contentPreserved;
+    if (!verified && after.verified) warnings.push("合并后的 WordOpenXML 回读未确认请求区域。");
+    return {
+      host: "Word", tableIndex: target.tableIndex ?? 0, indexBase: 0, ...rect,
+      merged: Boolean(observed), changed: true, verified,
+      mergedCells: after.mergedCells, count: after.mergedCells.length, mergedCount: after.mergedCells.length,
+      complete: after.complete, truncated: false, readMethod: after.readMethod,
+      beforeTexts, missingTexts, contentPreserved, mergedText, warnings,
+    };
+  });
+}
+async function wordUnmergeTableCells(input = {}) {
+  return Word.run(async (context) => {
+    const warnings = [];
+    const target = await getWordTableTarget(context, input, warnings);
+    if (!target.table) throw wordBatchError("TABLE_NOT_FOUND", "No Word table found for unmerge.", { warnings });
+    const before = await getWordTableOoxmlState(context, target.table, target.tableIndex, warnings);
+    warnings.push(...(before.warnings || []));
+    const targets = [];
+    if (Array.isArray(input.mergedCells) && input.mergedCells.length) {
+      for (const entry of input.mergedCells) {
+        const startRow = wordMergeIndex(entry.startRow, "startRow");
+        const startColumn = wordMergeIndex(entry.startColumn, "startColumn");
+        const endRow = wordMergeIndex(entry.endRow, "endRow");
+        const endColumn = wordMergeIndex(entry.endColumn, "endColumn");
+        if (endRow < startRow || endColumn < startColumn) throw wordBatchError("INVALID_ARGUMENT", "unmerge end cell must be after start cell.", { startRow, startColumn, endRow, endColumn });
+        if (before.rowCount > 0 && (endRow >= before.rowCount || endColumn >= before.columnCount)) {
+          throw wordBatchError("INVALID_ARGUMENT", "unmerge cell index out of table bounds.", { tableIndex: target.tableIndex, rowCount: before.rowCount, columnCount: before.columnCount, startRow, startColumn, endRow, endColumn });
+        }
+        targets.push({ startRow, startColumn, endRow, endColumn, rowSpan: endRow - startRow + 1, columnSpan: endColumn - startColumn + 1 });
+      }
+    } else if (input.all === true) {
+      targets.push(...before.mergedCells);
+    } else if (input.startRow !== undefined || input.endRow !== undefined || input.startColumn !== undefined || input.endColumn !== undefined) {
+      const startRow = wordMergeIndex(input.startRow, "startRow");
+      const startColumn = wordMergeIndex(input.startColumn, "startColumn");
+      const endRow = wordMergeIndex(input.endRow, "endRow");
+      const endColumn = wordMergeIndex(input.endColumn, "endColumn");
+      if (endRow < startRow || endColumn < startColumn) throw wordBatchError("INVALID_ARGUMENT", "unmerge end cell must be after start cell.", { startRow, startColumn, endRow, endColumn });
+      if (before.rowCount > 0 && (endRow >= before.rowCount || endColumn >= before.columnCount)) {
+        throw wordBatchError("INVALID_ARGUMENT", "unmerge cell index out of table bounds.", { tableIndex: target.tableIndex, rowCount: before.rowCount, columnCount: before.columnCount, startRow, startColumn, endRow, endColumn });
+      }
+      const requested = { startRow, startColumn, endRow, endColumn };
+      const overlapping = before.mergedCells.filter((area) => area.startRow <= endRow && area.endRow >= startRow && area.startColumn <= endColumn && area.endColumn >= startColumn);
+      const partial = overlapping.filter((area) => !(
+        area.startRow >= startRow && area.endRow <= endRow && area.startColumn >= startColumn && area.endColumn <= endColumn
+      ));
+      if (partial.length) throw wordBatchError("UNMERGE_PARTIAL_REGION", "请求区域切穿了已有合并区域，请指定完整合并区域。", { tableIndex: target.tableIndex, requested, partial });
+      targets.push(...overlapping);
+    } else {
+      throw wordBatchError("INVALID_ARGUMENT", "word.unmerge_table_cells 需要 mergedCells、start/end 矩形或 all=true。", { tableIndex: target.tableIndex });
+    }
+    const results = [];
+    let pendingSync = false;
+    for (const rect of targets) {
+      const overlapping = before.mergedCells.filter((area) => (
+        area.startRow <= rect.endRow && area.endRow >= rect.startRow
+        && area.startColumn <= rect.endColumn && area.endColumn >= rect.startColumn
+      ));
+      const partial = overlapping.filter((area) => !(
+        area.startRow >= rect.startRow && area.endRow <= rect.endRow
+        && area.startColumn >= rect.startColumn && area.endColumn <= rect.endColumn
+      ));
+      if (partial.length) {
+        results.push({ ...rect, ok: false, verified: false, error: "UNMERGE_PARTIAL_REGION", message: "请求区域切穿了已有合并区域，请指定完整合并区域。", partial });
+        continue;
+      }
+      const existing = overlapping.find((area) => (
+        area.startRow === rect.startRow && area.startColumn === rect.startColumn && area.endRow === rect.endRow && area.endColumn === rect.endColumn
+      ));
+      if (!existing) {
+        results.push({ ...rect, ok: true, alreadyUnmerged: true, changed: false });
+        continue;
+      }
+      const cell = getWordTableCell(target.table, rect.startRow, rect.startColumn, warnings, "unmerge.anchor");
+      if (!cell || typeof cell.split !== "function") {
+        results.push({ ...rect, ok: false, verified: false, error: "HOST_UNSUPPORTED", message: "当前 Word 版本不支持 TableCell.split。" });
+        continue;
+      }
+      try {
+        cell.split(rect.rowSpan || (rect.endRow - rect.startRow + 1), rect.columnSpan || (rect.endColumn - rect.startColumn + 1));
+        pendingSync = true;
+        results.push({ ...rect, ok: true, changed: true });
+      } catch (error) {
+        results.push({ ...rect, ok: false, verified: false, error: "UNMERGE_FAILED", message: formatOfficeError(error) });
+      }
+    }
+    if (pendingSync) {
+      try { await context.sync(); } catch (error) {
+        warnings.push(`unmerge sync: ${formatOfficeError(error)}`);
+      }
+    }
+    const after = await getWordTableOoxmlState(context, target.table, target.tableIndex, warnings);
+    warnings.push(...(after.warnings || []));
+    for (const result of results) {
+      if (!result.ok) { result.verified = false; continue; }
+      if (result.alreadyUnmerged) { result.verified = before.verified && !after.mergedCells.some((area) => (
+        area.startRow === result.startRow && area.startColumn === result.startColumn && area.endRow === result.endRow && area.endColumn === result.endColumn
+      )); continue; }
+      const remaining = after.mergedCells.some((area) => area.startRow <= result.endRow && area.endRow >= result.startRow && area.startColumn <= result.endColumn && area.endColumn >= result.startColumn);
+      result.remainingOverlap = remaining;
+      result.verified = after.verified && !remaining;
+    }
+    const unmergedCells = results.filter((item) => item.ok && !item.alreadyUnmerged);
+    const verified = after.verified && results.every((item) => item.verified === true);
+    if (!after.verified) warnings.push("WordOpenXML 不可用或不可解析，未能完成取消合并的权威回读确认。");
+    if (!verified) warnings.push("取消合并后的原生回读未能确认所有目标区域均已拆开。");
+    return {
+      host: "Word", tableIndex: target.tableIndex ?? 0, indexBase: 0,
+      unmerged: unmergedCells.length > 0, changed: unmergedCells.length > 0, verified,
+      unmergedCount: unmergedCells.length, unmergedCells,
+      remainingMergedCells: after.mergedCells, remainingMergedCount: after.mergedCells.length,
+      complete: after.complete, truncated: false, readMethod: after.readMethod,
+      results, warnings,
+    };
+  });
+}
+
 async function wordSetParagraph(input) {
   try {
     return await Word.run(async (context) => {
@@ -7881,6 +8525,9 @@ async function executeCommand(command) {
   if (command.toolName === "excel.read_named_range") return excelReadNamedRange(command.input);
   if (command.toolName === "excel.write_range") return excelWriteRange(command.input);
   if (command.toolName === "excel.format_range") return excelFormatRange(command.input);
+  if (command.toolName === "excel.merge_cells") return excelMergeCells(command.input);
+  if (command.toolName === "excel.unmerge_cells") return excelUnmergeCells(command.input);
+  if (command.toolName === "excel.read_merged_cells") return excelReadMergedCells(command.input);
   if (command.toolName === "excel.get_column_widths") return excelGetColumnWidths(command.input);
   if (command.toolName === "excel.autofit_columns") return excelAutofitColumns(command.input);
   if (command.toolName === "excel.apply_report_table_preset") return excelApplyReportTablePreset(command.input);
@@ -7926,6 +8573,9 @@ async function executeCommand(command) {
   if (command.toolName === "word.format_image") return wordFormatImage(command.input);
   if (command.toolName === "word.delete_image") return wordDeleteImage(command.input);
   if (command.toolName === "word.format_table") return wordFormatTable(command.input);
+  if (command.toolName === "word.merge_table_cells") return wordMergeTableCells(command.input);
+  if (command.toolName === "word.unmerge_table_cells") return wordUnmergeTableCells(command.input);
+  if (command.toolName === "word.read_merged_cells") return wordReadMergedCells(command.input);
   if (command.toolName === "word.set_paragraph") return wordSetParagraph(command.input);
   if (command.toolName === "word.format_paragraphs") return wordFormatParagraphs(command.input);
   if (command.toolName === "word.apply_document_preset") return wordApplyDocumentPreset(command.input);

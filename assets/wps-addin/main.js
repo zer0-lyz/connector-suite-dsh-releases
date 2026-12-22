@@ -7,7 +7,7 @@ function resolveWpsConnectorBridgeUrl() {
   }
   return origin;
 }
-const WPS_CONNECTOR_CLIENT_VERSION = "0.3.8";
+const WPS_CONNECTOR_CLIENT_VERSION = "0.3.9";
 const WPS_CONNECTOR_CLIENT_BUILD = "2026.12.18-dsh.5";
 const WPS_CONNECTOR_SELECTION_PREVIEW_CELL_LIMIT = 256;
 const WPS_CONNECTOR_ET_DISPLAY_TEXT_CELL_LIMIT = 256;
@@ -1090,7 +1090,7 @@ function wpsConnectorScope() {
   // runtimeKey and remains eligible even if both Name and FullName are empty.
   const documentKey = documentIdentity.runtimeKey ? wpsConnectorDocumentKey(host, documentIdentity) : "";
   const sessionId = documentKey ? `wps-${host}-${wpsConnectorHash(documentKey)}` : "";
-  const capabilities = host === "et" ? ["et.read_selection", "et.select_range", "et.inspect_sheet_overlays", "et.delete_sheet_overlays", "et.list_worksheets", "et.add_worksheet", "et.rename_worksheet", "et.delete_worksheet", "et.read_range", "et.read_used_range", "et.write_range", "et.format_range", "et.format_range_batch", "et.read_format_sample", "et.verify_range", "et.clear_range", "et.insert_range", "et.delete_range", "et.find_cells", "et.write_blocks", "et.save_workbook", "et.create_chart", "et.insert_picture", "et.insert_shape"] : host === "wpp" ? ["wpp.read_selection", "wpp.read_document_identity", "wpp.read_document_text", "wpp.select_range", "wpp.select_paragraph", "wpp.select_current_paragraph", "wpp.get_selection_range", "wpp.list_paragraphs", "wpp.get_paragraph_range", "wpp.find_block", "wpp.find_text", "wpp.replace_text", "wpp.replace_text_batch", "wpp.replace_between_anchors", "wpp.replace_paragraph", "wpp.replace_current_paragraph", "wpp.replace_block", "wpp.insert_after_paragraph", "wpp.insert_before_paragraph", "wpp.insert_table_after_paragraph", "wpp.insert_table_before_paragraph", "wpp.read_format", "wpp.read_text_format", "wpp.apply_text_format", "wpp.read_paragraph_format", "wpp.apply_paragraph_format_by_indexes", "wpp.copy_paragraph_format", "wpp.copy_selected_paragraph_format_to_indexes", "wpp.compare_paragraph_format", "wpp.list_tables", "wpp.select_table", "wpp.replace_table_values", "wpp.ensure_table_sync_anchor", "wpp.resolve_table_sync_anchor", "wpp.read_table", "wpp.read_table_cell", "wpp.write_table_cell", "wpp.insert_table_rows", "wpp.delete_table_rows", "wpp.insert_table_columns", "wpp.delete_table_columns", "wpp.merge_table_cells", "wpp.format_table", "wpp.format_table_range", "wpp.format_table_rows", "wpp.format_table_columns", "wpp.read_table_format_sample", "wpp.read_table_format_range", "wpp.read_table_structure", "wpp.read_table_cell_styles", "wpp.read_table_format", "wpp.capture_table_format", "wpp.apply_table_format", "wpp.copy_table_style", "wpp.duplicate_table_appearance", "wpp.insert_table_with_layout", "wpp.reset_table_layout", "wpp.read_cell_format", "wpp.apply_cell_format", "wpp.read_row_heights", "wpp.set_row_heights", "wpp.read_column_widths", "wpp.set_column_widths", "wpp.read_merged_cells", "wpp.apply_merged_cells", "wpp.insert_image", "wpp.read_images", "wpp.format_image", "wpp.delete_image", "wpp.add_comment", "wpp.add_comment_by_text", "wpp.add_comments_batch", "wpp.read_comments", "wpp.delete_comment", "wpp.set_track_changes", "wpp.read_revisions", "wpp.accept_revision", "wpp.reject_revision", "wpp.accept_all_revisions", "wpp.reject_all_revisions", "wpp.list_styles", "wpp.apply_style", "wpp.insert_page_break", "wpp.insert_paragraph_break", "wpp.delete_extra_blank_paragraphs", "wpp.save_document", "wpp.insert_text", "wpp.insert_news_article", "wpp.format_selection", "wpp.set_paragraph", "wpp.insert_table", "wps.open_pane"] : [];
+  const capabilities = host === "et" ? ["et.read_selection", "et.select_range", "et.inspect_sheet_overlays", "et.delete_sheet_overlays", "et.list_worksheets", "et.add_worksheet", "et.rename_worksheet", "et.delete_worksheet", "et.read_range", "et.read_used_range", "et.write_range", "et.format_range", "et.format_range_batch", "et.merge_cells", "et.unmerge_cells", "et.read_merged_cells", "et.read_format_sample", "et.verify_range", "et.clear_range", "et.insert_range", "et.delete_range", "et.find_cells", "et.write_blocks", "et.save_workbook", "et.create_chart", "et.insert_picture", "et.insert_shape"] : host === "wpp" ? ["wpp.read_selection", "wpp.read_document_identity", "wpp.read_document_text", "wpp.select_range", "wpp.select_paragraph", "wpp.select_current_paragraph", "wpp.get_selection_range", "wpp.list_paragraphs", "wpp.get_paragraph_range", "wpp.find_block", "wpp.find_text", "wpp.replace_text", "wpp.replace_text_batch", "wpp.replace_between_anchors", "wpp.replace_paragraph", "wpp.replace_current_paragraph", "wpp.replace_block", "wpp.insert_after_paragraph", "wpp.insert_before_paragraph", "wpp.insert_table_after_paragraph", "wpp.insert_table_before_paragraph", "wpp.read_format", "wpp.read_text_format", "wpp.apply_text_format", "wpp.read_paragraph_format", "wpp.apply_paragraph_format_by_indexes", "wpp.copy_paragraph_format", "wpp.copy_selected_paragraph_format_to_indexes", "wpp.compare_paragraph_format", "wpp.list_tables", "wpp.select_table", "wpp.replace_table_values", "wpp.ensure_table_sync_anchor", "wpp.resolve_table_sync_anchor", "wpp.read_table", "wpp.read_table_cell", "wpp.write_table_cell", "wpp.insert_table_rows", "wpp.delete_table_rows", "wpp.insert_table_columns", "wpp.delete_table_columns", "wpp.merge_table_cells", "wpp.format_table", "wpp.format_table_range", "wpp.format_table_rows", "wpp.format_table_columns", "wpp.read_table_format_sample", "wpp.read_table_format_range", "wpp.read_table_structure", "wpp.read_table_cell_styles", "wpp.read_table_format", "wpp.capture_table_format", "wpp.apply_table_format", "wpp.copy_table_style", "wpp.duplicate_table_appearance", "wpp.insert_table_with_layout", "wpp.reset_table_layout", "wpp.read_cell_format", "wpp.apply_cell_format", "wpp.read_row_heights", "wpp.set_row_heights", "wpp.read_column_widths", "wpp.set_column_widths", "wpp.read_merged_cells", "wpp.apply_merged_cells", "wpp.unmerge_table_cells", "wpp.insert_image", "wpp.read_images", "wpp.format_image", "wpp.delete_image", "wpp.add_comment", "wpp.add_comment_by_text", "wpp.add_comments_batch", "wpp.read_comments", "wpp.delete_comment", "wpp.set_track_changes", "wpp.read_revisions", "wpp.accept_revision", "wpp.reject_revision", "wpp.accept_all_revisions", "wpp.reject_all_revisions", "wpp.list_styles", "wpp.apply_style", "wpp.insert_page_break", "wpp.insert_paragraph_break", "wpp.delete_extra_blank_paragraphs", "wpp.save_document", "wpp.insert_text", "wpp.insert_news_article", "wpp.format_selection", "wpp.set_paragraph", "wpp.insert_table", "wps.open_pane"] : [];
   if (host === "et") capabilities.push("et.group_rows", "et.ungroup_rows", "et.read_row_outline");
   return { app, host, documentIdentity, documentKey, sessionId, capabilities };
 }
@@ -2562,6 +2562,386 @@ function wpsConnectorEtFormatRangeBatch(input = {}) {
   }
   const okCount = results.filter((item) => item.ok).length;
   return { host: "et", itemCount: items.length, okCount, failedCount: items.length - okCount, results, timings: { totalMs: Date.now() - started } };
+}
+const WPS_CONNECTOR_ET_MERGED_SCAN_DEFAULT_LIMIT = 50000;
+const WPS_CONNECTOR_ET_MERGED_SCAN_MAX_LIMIT = 200000;
+const WPS_CONNECTOR_ET_MERGE_DROPPED_CELL_LIMIT = 200;
+function wpsConnectorEtMergedScanLimit(input = {}) {
+  const requested = Number(input.maxCells);
+  const limit = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : WPS_CONNECTOR_ET_MERGED_SCAN_DEFAULT_LIMIT;
+  return Math.max(1, Math.min(WPS_CONNECTOR_ET_MERGED_SCAN_MAX_LIMIT, limit));
+}
+function wpsConnectorEtReadMergeArea(cell) {
+  let area = null;
+  try { area = wpsConnectorMember(cell, "MergeArea"); } catch { return { readable: false, area: null }; }
+  if (!area) return { readable: false, area: null };
+  let row;
+  let column;
+  let rowCount;
+  let columnCount;
+  try {
+    row = Number(wpsConnectorMember(area, "Row"));
+    column = Number(wpsConnectorMember(area, "Column"));
+    rowCount = Number(wpsConnectorMember(wpsConnectorMember(area, "Rows"), "Count"));
+    columnCount = Number(wpsConnectorMember(wpsConnectorMember(area, "Columns"), "Count"));
+  } catch {
+    return { readable: false, area: null };
+  }
+  if (![row, column, rowCount, columnCount].every((value) => Number.isFinite(value) && value >= 1)) {
+    return { readable: false, area: null };
+  }
+  if (rowCount === 1 && columnCount === 1) return { readable: true, area: null };
+  return {
+    readable: true,
+    area: {
+      row,
+      column,
+      rowCount,
+      columnCount,
+      address: `${wpsConnectorA1(row, column)}:${wpsConnectorA1(row + rowCount - 1, column + columnCount - 1)}`,
+    },
+  };
+}
+function wpsConnectorEtCellFormatSnapshot(cell) {
+  const font = wpsConnectorSafeGet(cell, "Font");
+  const interior = wpsConnectorSafeGet(cell, "Interior");
+  return {
+    numberFormat: wpsConnectorSafeGet(cell, "NumberFormat"),
+    horizontalAlignment: wpsConnectorSafeGet(cell, "HorizontalAlignment"),
+    verticalAlignment: wpsConnectorSafeGet(cell, "VerticalAlignment"),
+    wrapText: wpsConnectorSafeGet(cell, "WrapText"),
+    fontName: font ? wpsConnectorSafeGet(font, "Name") : null,
+    fontSize: font ? wpsConnectorSafeGet(font, "Size") : null,
+    bold: font ? wpsConnectorSafeGet(font, "Bold") : null,
+    fontColor: font ? wpsConnectorSafeGet(font, "Color") : null,
+    fillColor: interior ? wpsConnectorSafeGet(interior, "Color") : null,
+  };
+}
+function wpsConnectorEtFormatSnapshotDiffs(before, after, ignoredKeys = []) {
+  const ignored = new Set(ignoredKeys);
+  const diffs = [];
+  for (const key of Object.keys(before || {})) {
+    if (ignored.has(key)) continue;
+    const left = before[key];
+    const right = after?.[key];
+    if (left === null || left === undefined) continue;
+    if (left !== right) diffs.push({ field: key, before: left, after: right ?? null });
+  }
+  return diffs;
+}
+function wpsConnectorEtValueEquivalent(left, right) {
+  const empty = (value) => value === null || value === undefined || value === "";
+  if (empty(left) && empty(right)) return true;
+  if (left instanceof Date || right instanceof Date) {
+    if (left instanceof Date && right instanceof Date) return left.getTime() === right.getTime();
+    return false;
+  }
+  if (typeof left === "number" && typeof right === "number") {
+    if (Number.isNaN(left) && Number.isNaN(right)) return true;
+    return Math.abs(left - right) < 1e-12;
+  }
+  return left === right;
+}
+function wpsConnectorEtScanMergedCells(range, input = {}) {
+  const shape = wpsConnectorRangeShape(range);
+  const cellTotal = Math.max(0, shape.rowCount * shape.columnCount);
+  const limit = Math.min(cellTotal || 1, wpsConnectorEtMergedScanLimit(input));
+  const scanAddress = String(wpsConnectorEtAddress(range) || input.address || "").replace(/\$/g, "");
+  const mergedCells = [];
+  const seen = new Set();
+  const warnings = [];
+  const scanRect = { startRow: shape.row, startColumn: shape.column, endRow: shape.row + shape.rowCount - 1, endColumn: shape.column + shape.columnCount - 1 };
+  const partialMergedCells = [];
+  let scanned = 0;
+  let readable = 0;
+  let cellReadFailures = 0;
+  let truncated = false;
+  for (let rowOffset = 1; rowOffset <= shape.rowCount; rowOffset += 1) {
+    for (let columnOffset = 1; columnOffset <= shape.columnCount; columnOffset += 1) {
+      if (scanned >= limit) { truncated = true; break; }
+      scanned += 1;
+      let cell = null;
+      try { cell = range.Cells.Item(rowOffset, columnOffset); } catch { cell = null; }
+      if (!cell) { cellReadFailures += 1; truncated = true; continue; }
+      const probe = wpsConnectorEtReadMergeArea(cell);
+      if (probe.readable) readable += 1;
+      if (!probe.area) continue;
+      const key = `${probe.area.row}:${probe.area.column}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const mergedCell = {
+        address: probe.area.address,
+        startRow: probe.area.row,
+        startColumn: probe.area.column,
+        endRow: probe.area.row + probe.area.rowCount - 1,
+        endColumn: probe.area.column + probe.area.columnCount - 1,
+        rowCount: probe.area.rowCount,
+        columnCount: probe.area.columnCount,
+      };
+      mergedCells.push(mergedCell);
+      if (mergedCell.startRow < scanRect.startRow || mergedCell.startColumn < scanRect.startColumn || mergedCell.endRow > scanRect.endRow || mergedCell.endColumn > scanRect.endColumn) partialMergedCells.push(mergedCell);
+    }
+    if (truncated) break;
+  }
+  if (scanned > 0 && readable === 0) {
+    wpsConnectorFail("HOST_UNSUPPORTED", "当前 WPS 版本无法读取 Range.MergeArea，不能确认合并单元格状态。", { address: scanAddress });
+  }
+  if (cellReadFailures > 0) warnings.push(`有 ${cellReadFailures} 个单元格无法读取，合并区域扫描可能不完整。`);
+  if (truncated) warnings.push(`扫描达到上限（已扫描 ${scanned} / ${cellTotal} 个单元格），结果可能不完整；可用 address 缩小范围或提高 maxCells。`);
+  mergedCells.sort((a, b) => (a.startRow - b.startRow) || (a.startColumn - b.startColumn));
+  return {
+    mergedCells,
+    partialMergedCells,
+    partialCount: partialMergedCells.length,
+    complete: !truncated,
+    truncated,
+    scan: { address: scanAddress, rowCount: shape.rowCount, columnCount: shape.columnCount, cellCount: cellTotal, scannedCellCount: scanned, limit },
+    warnings,
+  };
+}
+function wpsConnectorEtReadMergedCells(input = {}) {
+  const sheet = wpsConnectorSheet(input);
+  const sheetName = String(wpsConnectorMember(sheet, "Name") || input.sheetName || "");
+  let address = input.address ? wpsConnectorValidateAddress(input.address, "address") : "";
+  let range = null;
+  if (address) {
+    range = sheet.Range(address);
+    if (!range) wpsConnectorFail("INVALID_ADDRESS", `Range not found: ${address}`, { address, sheetName });
+  } else {
+    try { range = sheet.UsedRange; } catch { range = null; }
+    if (!range) wpsConnectorFail("ET_USED_RANGE_UNAVAILABLE", "当前工作表没有可读取的已用区域。", { sheetName });
+    address = String(wpsConnectorEtAddress(range) || "").replace(/\$/g, "");
+    if (!address) wpsConnectorFail("ET_USED_RANGE_UNAVAILABLE", "无法读取当前工作表的已用区域地址。", { sheetName });
+  }
+  const shape = wpsConnectorRangeShape(range);
+  const scan = wpsConnectorEtScanMergedCells(range, { ...input, address });
+  const result = {
+    host: "et",
+    sheetName,
+    address,
+    indexBase: 1,
+    mergedCells: scan.mergedCells,
+    count: scan.mergedCells.length,
+    mergedCount: scan.mergedCells.length,
+    partial: scan.partialCount > 0,
+    partialCount: scan.partialCount,
+    partialMergedCells: scan.partialMergedCells,
+    complete: scan.complete,
+    truncated: scan.truncated,
+    verified: scan.complete,
+    readMethod: "Range.MergeArea",
+    scan: scan.scan,
+    warnings: scan.warnings,
+  };
+  if (!input.address) {
+    result.usedRange = { address, row: shape.row, column: shape.column, rowCount: shape.rowCount, columnCount: shape.columnCount };
+  }
+  return result;
+}
+function wpsConnectorEtMergeCells(input = {}) {
+  const { sheet, range, address } = wpsConnectorRange(input);
+  const sheetName = String(wpsConnectorMember(sheet, "Name") || input.sheetName || "");
+  const shape = wpsConnectorRangeShape(range);
+  if (shape.cellCount < 2) {
+    wpsConnectorFail("INVALID_ARGUMENT", "merge_cells requires a range with at least 2 cells.", { address, sheetName, rowCount: shape.rowCount, columnCount: shape.columnCount });
+  }
+  if (typeof range.Merge !== "function") {
+    wpsConnectorFail("HOST_UNSUPPORTED", "当前 WPS 版本不支持 Range.Merge，无法合并单元格。", { address, sheetName });
+  }
+  const center = input.center === true;
+  const targetRect = { startRow: shape.row, startColumn: shape.column, endRow: shape.row + shape.rowCount - 1, endColumn: shape.column + shape.columnCount - 1 };
+  const beforeScan = wpsConnectorEtScanMergedCells(range, { ...input, maxCells: Math.max(shape.cellCount, 1) });
+  const overlapping = beforeScan.mergedCells.filter((region) => (
+    region.startRow <= targetRect.endRow && region.endRow >= targetRect.startRow
+    && region.startColumn <= targetRect.endColumn && region.endColumn >= targetRect.startColumn
+  ));
+  const exactBefore = overlapping.length === 1
+    && overlapping[0].startRow === targetRect.startRow && overlapping[0].startColumn === targetRect.startColumn
+    && overlapping[0].endRow === targetRect.endRow && overlapping[0].endColumn === targetRect.endColumn;
+  if (overlapping.length && !exactBefore) {
+    wpsConnectorFail("MERGE_OVERLAP", `Requested range ${address} partially overlaps an existing merged region; no merge was attempted.`, { address, sheetName, target: targetRect, overlapping });
+  }
+  if (exactBefore) {
+    const warnings = beforeScan.warnings ? [...beforeScan.warnings] : [];
+    let centered = false;
+    if (center) {
+      try {
+        range.HorizontalAlignment = -4108;
+        const alignment = wpsConnectorSafeGet(range, "HorizontalAlignment");
+        centered = Number(alignment) === -4108;
+      } catch (error) {
+        warnings.push(`设置合并后居中失败：${error?.message || String(error)}`);
+      }
+      if (!centered) warnings.push("已请求合并后居中，但回读 HorizontalAlignment 未确认为居中。");
+    }
+    return {
+      host: "et", sheetName, address, indexBase: 1,
+      merged: true, alreadyMerged: true, changed: false, verified: beforeScan.complete && (!center || centered),
+      centered,
+      region: { address, row: shape.row, column: shape.column, rowCount: shape.rowCount, columnCount: shape.columnCount },
+      mergedCells: beforeScan.mergedCells, count: beforeScan.mergedCells.length, mergedCount: beforeScan.mergedCells.length,
+      complete: beforeScan.complete, truncated: beforeScan.truncated,
+      droppedCells: [], droppedCount: 0, droppedCellsTruncated: false,
+      readMethod: "Range.MergeArea", warnings,
+    };
+  }
+  const values = (() => { try { return wpsConnectorNormalizeValues(wpsConnectorMember(range, "Value2")); } catch { return []; } })();
+  const formulas = (() => {
+    try { return wpsConnectorNormalizeValues(wpsConnectorMember(range, "Formula") || wpsConnectorMember(range, "FormulaLocal")); } catch { return []; }
+  })();
+  const topLeftBeforeCell = (() => { try { return range.Cells.Item(1, 1); } catch { return null; } })();
+  const topLeftBefore = {
+    value: values?.[0]?.[0] ?? null,
+    formula: formulas?.[0]?.[0] ?? null,
+  };
+  const formatBefore = wpsConnectorEtCellFormatSnapshot(topLeftBeforeCell);
+  const droppedCells = [];
+  for (let r = 0; r < shape.rowCount; r += 1) {
+    for (let c = 0; c < shape.columnCount; c += 1) {
+      if (r === 0 && c === 0) continue;
+      const value = values?.[r]?.[c] ?? null;
+      const formula = formulas?.[r]?.[c] ?? null;
+      const hasFormula = typeof formula === "string" && formula !== "";
+      const hasValue = value !== null && value !== undefined && value !== "";
+      if (hasValue || hasFormula) {
+        droppedCells.push({ address: wpsConnectorA1(shape.row + r, shape.column + c), value, formula: hasFormula ? formula : null });
+      }
+    }
+  }
+  try {
+    range.Merge(false);
+  } catch (error) {
+    wpsConnectorFail("MERGE_FAILED", `WPS Spreadsheet failed to merge ${address}.`, { address, sheetName, hostMessage: error?.message || String(error) });
+  }
+  const readbackRange = sheet.Range(address);
+  const warnings = [];
+  let centered = false;
+  if (center) {
+    try {
+      readbackRange.HorizontalAlignment = -4108;
+      const alignment = wpsConnectorSafeGet(readbackRange, "HorizontalAlignment");
+      centered = Number(alignment) === -4108;
+      if (!centered) warnings.push("已请求合并后居中，但回读 HorizontalAlignment 未确认为居中。");
+    } catch (error) {
+      warnings.push(`设置合并后居中失败：${error?.message || String(error)}`);
+    }
+  }
+  const scan = wpsConnectorEtScanMergedCells(readbackRange, { maxCells: Math.max(shape.cellCount, 1) });
+  const actual = scan.mergedCells;
+  const regionMatches = actual.length === 1
+    && actual[0].startRow === shape.row
+    && actual[0].startColumn === shape.column
+    && actual[0].rowCount === shape.rowCount
+    && actual[0].columnCount === shape.columnCount;
+  const readTopLeft = (() => {
+    try {
+      const cell = readbackRange.Cells.Item(1, 1);
+      const formula = (() => { try { return wpsConnectorMember(cell, "Formula"); } catch { return null; } })();
+      return { value: cell.Value2 ?? null, formula: formula ?? null, cell };
+    } catch {
+      return { value: null, formula: null, cell: null };
+    }
+  })();
+  const topLeftAfter = { value: readTopLeft.value, formula: readTopLeft.formula };
+  const topLeftPreserved = wpsConnectorEtValueEquivalent(topLeftBefore.value, topLeftAfter.value)
+    && wpsConnectorEtValueEquivalent(topLeftBefore.formula, topLeftAfter.formula);
+  const formatAfter = wpsConnectorEtCellFormatSnapshot(readTopLeft.cell);
+  const formatDiffs = wpsConnectorEtFormatSnapshotDiffs(formatBefore, formatAfter, center ? ["horizontalAlignment"] : []);
+  if (droppedCells.length) warnings.push(`合并清除了 ${droppedCells.length} 个非左上角单元格的值/公式，详见 droppedCells。`);
+  if (!regionMatches) warnings.push("原生回读未确认请求区域恰好为一个合并区域。");
+  if (!topLeftPreserved) warnings.push("原生回读发现左上角值或公式与合并前不一致。");
+  if (formatDiffs.length) warnings.push("原生回读发现左上角部分格式与合并前不一致，详见 formatDiffs。");
+  if (scan.warnings?.length) warnings.push(...scan.warnings);
+  const verified = regionMatches && topLeftPreserved && formatDiffs.length === 0 && (!center || centered);
+  return {
+    host: "et",
+    sheetName,
+    address,
+    indexBase: 1,
+    merged: regionMatches,
+    verified,
+    centered: center ? centered : false,
+    region: { address, row: shape.row, column: shape.column, rowCount: shape.rowCount, columnCount: shape.columnCount },
+    mergedCells: actual,
+    count: actual.length,
+    mergedCount: actual.length,
+    complete: scan.complete,
+    truncated: scan.truncated,
+    topLeftBefore,
+    topLeftAfter,
+    topLeftPreserved,
+    formatPreserved: formatDiffs.length === 0,
+    formatDiffs,
+    droppedCells: droppedCells.slice(0, WPS_CONNECTOR_ET_MERGE_DROPPED_CELL_LIMIT),
+    droppedCount: droppedCells.length,
+    droppedCellsTruncated: droppedCells.length > WPS_CONNECTOR_ET_MERGE_DROPPED_CELL_LIMIT,
+    warnings,
+  };
+}
+function wpsConnectorEtUnmergeCells(input = {}) {
+  const { sheet, range, address } = wpsConnectorRange(input);
+  const sheetName = String(wpsConnectorMember(sheet, "Name") || input.sheetName || "");
+  if (typeof range.UnMerge !== "function") {
+    wpsConnectorFail("HOST_UNSUPPORTED", "当前 WPS 版本不支持 Range.UnMerge，无法取消合并。", { address, sheetName });
+  }
+  const beforeScan = wpsConnectorEtScanMergedCells(range, input);
+  const before = beforeScan.mergedCells;
+  const warnings = [];
+  const shape = wpsConnectorRangeShape(range);
+  const targetRect = { startRow: shape.row, startColumn: shape.column, endRow: shape.row + shape.rowCount - 1, endColumn: shape.column + shape.columnCount - 1 };
+  const partial = before.filter((region) => !(
+    region.startRow >= targetRect.startRow && region.endRow <= targetRect.endRow
+    && region.startColumn >= targetRect.startColumn && region.endColumn <= targetRect.endColumn
+  ));
+  if (partial.length) {
+    wpsConnectorFail("UNMERGE_PARTIAL_REGION", `Requested range ${address} cuts through an existing merged region; specify the full merged region.`, { address, sheetName, target: targetRect, partial });
+  }
+  if (!beforeScan.complete) warnings.push("取消合并前扫描不完整，以下 unmergedCells 可能未覆盖全部合并区域。");
+  if (!before.length) {
+    return {
+      host: "et",
+      sheetName,
+      address,
+      indexBase: 1,
+      unmerged: false,
+      changed: false,
+      alreadyUnmerged: true,
+      verified: beforeScan.complete,
+      unmergedCount: 0,
+      unmergedCells: [],
+      remainingMergedCells: [],
+      complete: beforeScan.complete,
+      truncated: beforeScan.truncated,
+      warnings,
+    };
+  }
+  try {
+    range.UnMerge();
+  } catch (error) {
+    wpsConnectorFail("UNMERGE_FAILED", `WPS Spreadsheet failed to unmerge ${address}.`, { address, sheetName, hostMessage: error?.message || String(error) });
+  }
+  const readbackRange = sheet.Range(address);
+  const afterScan = wpsConnectorEtScanMergedCells(readbackRange, input);
+  if (!afterScan.complete) warnings.push("取消合并后扫描不完整，无法确认剩余合并区域。");
+  if (afterScan.warnings?.length) warnings.push(...afterScan.warnings);
+  const verified = afterScan.complete && afterScan.mergedCells.length === 0;
+  if (!verified) warnings.push("原生回读仍发现合并区域或扫描不完整，不能确认请求范围已全部取消合并。");
+  return {
+    host: "et",
+    sheetName,
+    address,
+    indexBase: 1,
+    unmerged: true,
+    changed: true,
+    verified,
+    unmergedCount: before.length,
+    unmergedCells: before,
+    remainingMergedCells: afterScan.mergedCells,
+    remainingMergedCount: afterScan.mergedCells.length,
+    complete: afterScan.complete,
+    truncated: afterScan.truncated || beforeScan.truncated,
+    warnings,
+  };
 }
 function wpsConnectorGetPathValue(object, path) {
   return String(path || "").split(".").reduce((current, key) => (current && Object.prototype.hasOwnProperty.call(current, key) ? current[key] : undefined), object);
@@ -5149,8 +5529,53 @@ function wpsConnectorWppMergeTableCells(input = {}) {
   if (endRow < startRow || endColumn < startColumn) wpsConnectorFail("INVALID_ARGUMENT", "merge end cell must be after start cell.", { startRow, startColumn, endRow, endColumn });
   wpsConnectorWppAssertCell(table, startRow, startColumn);
   wpsConnectorWppAssertCell(table, endRow, endColumn);
-  try { table.Cell(startRow, startColumn).Merge(table.Cell(endRow, endColumn)); } catch (error) { wpsConnectorFail("HOST_UNSUPPORTED", "WPS Writer failed to merge table cells.", { hostMessage: error.message }); }
-  return { host: "wpp", merged: true, tableIndex, startRow, startColumn, endRow, endColumn };
+  const target = { startRow, startColumn, endRow, endColumn, rowSpan: endRow - startRow + 1, columnSpan: endColumn - startColumn + 1 };
+  const beforeState = wpsConnectorWppReadMergedState(table, tableIndex);
+  const overlapping = beforeState.mergedCells.filter((region) => wpsConnectorWppRectsOverlap(region, target));
+  const exact = overlapping.length === 1 && wpsConnectorWppRectsEqual(overlapping[0], target);
+  if (overlapping.length && !exact) {
+    wpsConnectorFail("MERGE_OVERLAP", "Requested range partially overlaps an existing merged region; no merge was attempted.", { tableIndex, target, overlapping });
+  }
+  if (exact) {
+    return {
+      host: "wpp", merged: true, alreadyMerged: true, changed: false, verified: beforeState.verified,
+      tableIndex, indexBase: 1, ...target,
+      mergedCells: beforeState.mergedCells, count: beforeState.mergedCells.length, complete: beforeState.complete,
+      readMethod: beforeState.readMethod, warnings: beforeState.warnings,
+    };
+  }
+  const beforeTexts = [];
+  for (let row = startRow; row <= endRow; row += 1) {
+    for (let column = startColumn; column <= endColumn; column += 1) {
+      let cell = null;
+      try { cell = table.Cell(row, column); } catch (error) {
+        wpsConnectorFail("CELL_IN_MERGED_REGION", "Target cell is not directly addressable; check existing merged regions.", { tableIndex, row, column, hostMessage: error?.message || String(error) });
+      }
+      beforeTexts.push({ row, column, text: wpsConnectorWppTableCellText(table, row, column) });
+    }
+  }
+  try {
+    table.Cell(startRow, startColumn).Merge(table.Cell(endRow, endColumn));
+  } catch (error) {
+    wpsConnectorFail("HOST_UNSUPPORTED", "WPS Writer failed to merge table cells.", { hostMessage: error?.message || String(error), tableIndex, ...target });
+  }
+  const afterState = wpsConnectorWppReadMergedState(table, tableIndex);
+  const observed = afterState.mergedCells.find((region) => wpsConnectorWppRectsEqual(region, target)) || null;
+  const anchorText = wpsConnectorWppTableCellText(table, startRow, startColumn);
+  const missingTexts = beforeTexts.filter((item) => item.text.trim() !== "" && !anchorText.includes(item.text));
+  const contentPreserved = missingTexts.length === 0;
+  const warnings = [...(afterState.warnings || [])];
+  if (!contentPreserved) warnings.push(`合并后回读未在合并单元格文本中找到 ${missingTexts.length} 个原有非空单元格文本，可能丢失或被宿主重排。`);
+  if (!afterState.verified) warnings.push("WordOpenXML 不可用，未能完成权威回读确认。");
+  const verified = afterState.verified && Boolean(observed) && contentPreserved;
+  if (!verified && afterState.verified) warnings.push("合并后的原生回读未确认目标区域。");
+  return {
+    host: "wpp", merged: Boolean(observed), changed: true, verified,
+    tableIndex, indexBase: 1, ...target,
+    anchorText, beforeTexts, missingTexts, contentPreserved,
+    mergedCells: afterState.mergedCells, count: afterState.mergedCells.length, complete: afterState.complete,
+    readMethod: afterState.readMethod, warnings,
+  };
 }
 function wpsConnectorWppFormatTable(input = {}) {
   const { table, tableIndex } = wpsConnectorWppTable(input);
@@ -5536,17 +5961,270 @@ function wpsConnectorWppSetColumnWidths(input = {}, diagnostics = null) {
   }
   return { host: "wpp", tableIndex, appliedColumns: applied, verifiedColumns: results.filter((r) => r.verified).map((r) => r.column), warnings, results, unsupportedFields: [...(diagnostics?.unsupported || [])], attemptedButUnverified: [...(diagnostics?.attemptedButUnverified || [])] };
 }
-function wpsConnectorWppReadMergedCells(input = {}) {
-  const { table, tableIndex } = wpsConnectorWppTable(input); const { rowCount, columnCount } = wpsConnectorWppTableSize(table); const mergedCells = [];
-  for (let r = 1; r <= rowCount; r += 1) for (let c = 1; c <= columnCount; c += 1) {
-    let cell = null; try { cell = table.Cell(r, c); } catch { continue; }
-    let endColumn = c; while (endColumn + 1 <= columnCount) { try { table.Cell(r, endColumn + 1); break; } catch { endColumn += 1; } }
-    let endRow = r; while (endRow + 1 <= rowCount) { try { table.Cell(endRow + 1, c); break; } catch { endRow += 1; } }
-    if (endRow > r || endColumn > c) mergedCells.push({ startRow: r, startColumn: c, endRow, endColumn });
-  }
-  return { host: "wpp", tableIndex, mergedCells };
+function wpsConnectorXmlAttributes(source = "") {
+  const attributes = {};
+  const regex = /([A-Za-z_][\w:.-]*)\s*=\s*"([^"]*)"/g;
+  let match;
+  while ((match = regex.exec(String(source || "")))) attributes[match[1]] = match[2];
+  return attributes;
 }
-function wpsConnectorWppApplyMergedCells(input = {}) { const { table, tableIndex } = wpsConnectorWppTable(input); const mergedCells = input.mergedCells || []; const results = []; for (const item of mergedCells) { try { const startRow = wpsConnectorInteger(item.startRow, "startRow", 1); const startColumn = wpsConnectorInteger(item.startColumn, "startColumn", 1); const endRow = wpsConnectorInteger(item.endRow, "endRow", 1); const endColumn = wpsConnectorInteger(item.endColumn, "endColumn", 1); wpsConnectorWppAssertCell(table, startRow, startColumn); wpsConnectorWppAssertCell(table, endRow, endColumn); table.Cell(startRow, startColumn).Merge(table.Cell(endRow, endColumn)); results.push({ ...item, ok: true }); } catch (error) { results.push({ ...item, ok: false, error: error.code || "MERGE_FAILED" }); } } return { host: "wpp", tableIndex, appliedMergedCells: results.filter((r) => r.ok).length, results }; }
+function wpsConnectorWppRectsEqual(a = {}, b = {}) {
+  return Number(a.startRow) === Number(b.startRow)
+    && Number(a.startColumn) === Number(b.startColumn)
+    && Number(a.endRow) === Number(b.endRow)
+    && Number(a.endColumn) === Number(b.endColumn);
+}
+function wpsConnectorWppRectsOverlap(a = {}, b = {}) {
+  return Number(a.startRow) <= Number(b.endRow) && Number(a.endRow) >= Number(b.startRow)
+    && Number(a.startColumn) <= Number(b.endColumn) && Number(a.endColumn) >= Number(b.startColumn);
+}
+function wpsConnectorWppTableOoxml(table) {
+  const range = wpsConnectorSafeGet(table, "Range");
+  for (const [owner, label] of [[range, "Range.WordOpenXML"], [table, "Table.WordOpenXML"]]) {
+    if (!owner) continue;
+    for (const property of ["WordOpenXML", "XML"]) {
+      let value = null;
+      try { value = owner[property]; } catch { value = null; }
+      if (typeof value !== "string" || !/<w:tbl\b/.test(value)) continue;
+      return { xml: value, source: `${label}`.replace(/WordOpenXML$/, property) };
+    }
+  }
+  return null;
+}
+function wpsConnectorWppParseMergedRegionsFromOoxml(ooxml = "") {
+  const tableMatch = /<w:tbl\b[^>]*>[\s\S]*?<\/w:tbl>/.exec(String(ooxml || ""));
+  if (!tableMatch) return null;
+  const tableXml = tableMatch[0];
+  const rows = tableXml.match(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/g) || [];
+  const regions = [];
+  const warnings = [];
+  let activeVertical = new Map();
+  let maxColumns = 0;
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const cells = rows[rowIndex].match(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/g) || [];
+    let column = 0;
+    const nextActiveVertical = new Map();
+    for (const cellXml of cells) {
+      const tcPrMatch = /<w:tcPr\b[^>]*>([\s\S]*?)<\/w:tcPr>/.exec(cellXml);
+      const tcPr = tcPrMatch ? tcPrMatch[1] : "";
+      const spanMatch = /<w:gridSpan\b[^>]*?\/?>/.exec(tcPr);
+      const spanAttrs = spanMatch ? wpsConnectorXmlAttributes(spanMatch[0]) : {};
+      const span = Math.max(1, Number(spanAttrs["w:val"] ?? spanAttrs.val) || 1);
+      const vMergeMatch = /<w:vMerge\b[^>]*?\/?>/.exec(tcPr);
+      const vAttrs = vMergeMatch ? wpsConnectorXmlAttributes(vMergeMatch[0]) : {};
+      const vValue = String(vAttrs["w:val"] ?? vAttrs.val ?? "").toLowerCase();
+      const isRestart = Boolean(vMergeMatch) && vValue === "restart";
+      const isContinue = Boolean(vMergeMatch) && !isRestart;
+      if (isRestart) {
+        const region = {
+          startRow: rowIndex, startColumn: column,
+          endRow: rowIndex, endColumn: column + span - 1,
+          rowSpan: 1, columnSpan: span,
+        };
+        regions.push(region);
+        activeVertical.set(column, region);
+        nextActiveVertical.set(column, region);
+      } else if (isContinue) {
+        const region = activeVertical.get(column);
+        if (region) {
+          if (span !== region.columnSpan) warnings.push(`第 ${rowIndex + 1} 行第 ${column + 1} 列的纵向合并跨度（${span}）与起始行（${region.columnSpan}）不一致。`);
+          region.endRow = rowIndex;
+          region.rowSpan = region.endRow - region.startRow + 1;
+          nextActiveVertical.set(column, region);
+        } else {
+          warnings.push(`第 ${rowIndex + 1} 行第 ${column + 1} 列存在没有 restart 起点的 vMerge 续行。`);
+        }
+      } else if (span > 1) {
+        regions.push({
+          startRow: rowIndex, startColumn: column,
+          endRow: rowIndex, endColumn: column + span - 1,
+          rowSpan: 1, columnSpan: span,
+        });
+      }
+      column += span;
+    }
+    activeVertical = nextActiveVertical;
+    maxColumns = Math.max(maxColumns, column);
+  }
+  regions.sort((a, b) => (a.startRow - b.startRow) || (a.startColumn - b.startColumn));
+  return { regions, warnings, rowCount: rows.length, columnCount: maxColumns };
+}
+function wpsConnectorWppReadMergedState(table, tableIndex) {
+  const { rowCount, columnCount } = wpsConnectorWppTableSize(table);
+  const ooxmlInfo = wpsConnectorWppTableOoxml(table);
+  if (ooxmlInfo) {
+    const parsed = wpsConnectorWppParseMergedRegionsFromOoxml(ooxmlInfo.xml);
+    if (parsed) {
+      const mergedCells = parsed.regions.map((region) => ({
+        startRow: region.startRow + 1, startColumn: region.startColumn + 1,
+        endRow: region.endRow + 1, endColumn: region.endColumn + 1,
+        rowSpan: region.rowSpan, columnSpan: region.columnSpan,
+      }));
+      return {
+        mergedCells, readMethod: ooxmlInfo.source, complete: true, verified: true,
+        warnings: parsed.warnings || [], rowCount, columnCount,
+      };
+    }
+  }
+  const mergedCells = [];
+  for (let r = 1; r <= rowCount; r += 1) {
+    for (let c = 1; c <= columnCount; c += 1) {
+      let cell = null;
+      try { cell = table.Cell(r, c); } catch { continue; }
+      let endColumn = c;
+      while (endColumn + 1 <= columnCount) {
+        try { table.Cell(r, endColumn + 1); break; } catch { endColumn += 1; }
+      }
+      let endRow = r;
+      while (endRow + 1 <= rowCount) {
+        try { table.Cell(endRow + 1, c); break; } catch { endRow += 1; }
+      }
+      if (endRow > r || endColumn > c) mergedCells.push({ startRow: r, startColumn: c, endRow, endColumn, rowSpan: endRow - r + 1, columnSpan: endColumn - c + 1 });
+    }
+  }
+  return {
+    mergedCells,
+    readMethod: "cell-probing",
+    complete: false,
+    verified: false,
+    warnings: ["WPS 宿主未返回 WordOpenXML；合并区域仅通过单元格可寻址性推测，结果可能不完整，无法作为权威回读。"],
+    rowCount,
+    columnCount,
+  };
+}
+function wpsConnectorWppReadMergedCells(input = {}) {
+  const { table, tableIndex } = wpsConnectorWppTable(input);
+  const state = wpsConnectorWppReadMergedState(table, tableIndex);
+  return {
+    host: "wpp", tableIndex, indexBase: 1,
+    mergedCells: state.mergedCells, count: state.mergedCells.length, mergedCount: state.mergedCells.length,
+    partial: false, partialCount: 0, partialMergedCells: [],
+    complete: state.complete, truncated: false, verified: state.verified, readMethod: state.readMethod,
+    rowCount: state.rowCount, columnCount: state.columnCount, warnings: state.warnings,
+  };
+}
+function wpsConnectorWppUnmergeTableCells(input = {}) {
+  const { table, tableIndex } = wpsConnectorWppTable(input);
+  const { rowCount, columnCount } = wpsConnectorWppTableSize(table);
+  const beforeState = wpsConnectorWppReadMergedState(table, tableIndex);
+  const targetRegions = [];
+  if (Array.isArray(input.mergedCells)) {
+    for (const item of input.mergedCells) {
+      const startRow = wpsConnectorInteger(item.startRow, "startRow", 1);
+      const startColumn = wpsConnectorInteger(item.startColumn, "startColumn", 1);
+      const endRow = wpsConnectorInteger(item.endRow, "endRow", 1);
+      const endColumn = wpsConnectorInteger(item.endColumn, "endColumn", 1);
+      if (endRow < startRow || endColumn < startColumn) wpsConnectorFail("INVALID_ARGUMENT", "unmerge end cell must be after start cell.", { startRow, startColumn, endRow, endColumn });
+      wpsConnectorWppAssertCell(table, startRow, startColumn);
+      wpsConnectorWppAssertCell(table, endRow, endColumn);
+      targetRegions.push({ startRow, startColumn, endRow, endColumn, rowSpan: endRow - startRow + 1, columnSpan: endColumn - startColumn + 1 });
+    }
+  } else if (input.startRow !== undefined || input.endRow !== undefined || input.startColumn !== undefined || input.endColumn !== undefined) {
+    const startRow = wpsConnectorInteger(input.startRow, "startRow", 1);
+    const startColumn = wpsConnectorInteger(input.startColumn, "startColumn", 1);
+    const endRow = wpsConnectorInteger(input.endRow, "endRow", 1);
+    const endColumn = wpsConnectorInteger(input.endColumn, "endColumn", 1);
+    if (endRow < startRow || endColumn < startColumn) wpsConnectorFail("INVALID_ARGUMENT", "unmerge end cell must be after start cell.", { startRow, startColumn, endRow, endColumn });
+    wpsConnectorWppAssertCell(table, startRow, startColumn);
+    wpsConnectorWppAssertCell(table, endRow, endColumn);
+    const requested = { startRow, startColumn, endRow, endColumn };
+    const intersecting = beforeState.mergedCells.filter((region) => wpsConnectorWppRectsOverlap(region, requested));
+    const partially = intersecting.filter((region) => !(
+      region.startRow >= requested.startRow && region.endRow <= requested.endRow
+      && region.startColumn >= requested.startColumn && region.endColumn <= requested.endColumn
+    ));
+    if (partially.length) {
+      wpsConnectorFail("UNMERGE_PARTIAL_REGION", "Requested range cuts through an existing merged region; specify the full merged region.", { tableIndex, requested, partially });
+    }
+    targetRegions.push(...intersecting);
+  } else if (input.all === true) {
+    targetRegions.push(...beforeState.mergedCells);
+  } else {
+    wpsConnectorFail("INVALID_ARGUMENT", "Provide mergedCells, a start/end rectangle, or all=true to unmerge table cells.", { tableIndex });
+  }
+  const results = [];
+  const warnings = [...(beforeState.warnings || [])];
+  for (const target of targetRegions) {
+    const overlapping = beforeState.mergedCells.filter((region) => wpsConnectorWppRectsOverlap(region, target));
+    const partial = overlapping.filter((region) => !(
+      region.startRow >= target.startRow && region.endRow <= target.endRow
+      && region.startColumn >= target.startColumn && region.endColumn <= target.endColumn
+    ));
+    if (partial.length) {
+      results.push({ ...target, ok: false, error: "UNMERGE_PARTIAL_REGION", message: "Requested range cuts through an existing merged region; specify the full merged region.", partially: partial, verified: false });
+      continue;
+    }
+    const existing = overlapping.find((region) => wpsConnectorWppRectsEqual(region, target));
+    if (!existing) {
+      results.push({ ...target, ok: true, alreadyUnmerged: true, changed: false, verified: beforeState.verified });
+      continue;
+    }
+    let anchor = null;
+    try { anchor = table.Cell(existing.startRow, existing.startColumn); } catch (error) {
+      results.push({ ...target, ok: false, error: "CELL_NOT_FOUND", message: error?.message || String(error), verified: false });
+      continue;
+    }
+    if (typeof anchor?.Split !== "function") {
+      results.push({ ...target, ok: false, error: "HOST_UNSUPPORTED", message: "WPS Writer Cell.Split is not available.", verified: false });
+      continue;
+    }
+    try {
+      anchor.Split(existing.rowSpan || (existing.endRow - existing.startRow + 1), existing.columnSpan || (existing.endColumn - existing.startColumn + 1));
+      results.push({ ...target, ok: true, alreadyUnmerged: false, changed: true });
+    } catch (error) {
+      results.push({ ...target, ok: false, error: "UNMERGE_FAILED", message: error?.message || String(error), verified: false });
+    }
+  }
+  const afterState = wpsConnectorWppReadMergedState(table, tableIndex);
+  for (const result of results) {
+    if (!result.ok) { result.verified = false; continue; }
+    const remaining = afterState.mergedCells.some((region) => wpsConnectorWppRectsOverlap(region, result));
+    result.remainingOverlap = remaining;
+    result.verified = afterState.verified && !remaining;
+  }
+  const targets = targetRegions;
+  const unmergedCount = results.filter((item) => item.ok && !item.alreadyUnmerged).length;
+  const verified = afterState.verified && results.every((item) => item.verified === true);
+  if (!afterState.verified) warnings.push("WordOpenXML 不可用，未能完成取消合并的权威回读确认。");
+  if (!verified) warnings.push("取消合并后的原生回读未能确认所有目标区域均已拆开。");
+  return {
+    host: "wpp", tableIndex, indexBase: 1,
+    unmerged: unmergedCount > 0, changed: unmergedCount > 0, verified,
+    unmergedCount, unmergedCells: results.filter((item) => item.ok && !item.alreadyUnmerged).map((item) => ({ startRow: item.startRow, startColumn: item.startColumn, endRow: item.endRow, endColumn: item.endColumn, rowSpan: item.rowSpan, columnSpan: item.columnSpan })), remainingMergedCells: afterState.mergedCells,
+    remainingMergedCount: afterState.mergedCells.length,
+    complete: afterState.complete, readMethod: afterState.readMethod,
+    results, warnings,
+    rowCount, columnCount,
+  };
+}
+function wpsConnectorWppApplyMergedCells(input = {}) {
+  const { table, tableIndex } = wpsConnectorWppTable(input);
+  const mergedCells = Array.isArray(input.mergedCells) ? input.mergedCells : [];
+  const results = [];
+  for (let index = 0; index < mergedCells.length; index += 1) {
+    const item = mergedCells[index] || {};
+    try {
+      const result = wpsConnectorWppMergeTableCells({ ...input, ...item, tableIndex });
+      results.push({ ...item, index, ok: result.verified === true, ...result });
+    } catch (error) {
+      results.push({
+        ...item, index, ok: false, verified: false,
+        error: error?.code || "MERGE_FAILED", message: error?.message || String(error), details: error?.details || null,
+      });
+    }
+  }
+  const appliedMergedCells = results.filter((item) => item.ok).length;
+  const state = wpsConnectorWppReadMergedState(table, tableIndex);
+  const warnings = [...(state.warnings || [])];
+  if (appliedMergedCells !== results.length || !state.verified) warnings.push("批量合并未全部通过原生回读确认，请检查每项结果。");
+  return {
+    host: "wpp", tableIndex, indexBase: 1,
+    appliedMergedCells, failedCount: results.length - appliedMergedCells,
+    verified: state.verified && results.every((item) => item.verified === true),
+    results, mergedCells: state.mergedCells, count: state.mergedCells.length,
+    complete: state.complete, readMethod: state.readMethod, warnings,
+  };
+}
 function wpsConnectorWppReadCellFormat(input = {}) { const { table, tableIndex } = wpsConnectorWppTable(input); const row = wpsConnectorInteger(input.row, "row", 1); const column = wpsConnectorInteger(input.col ?? input.column, "col", 1); wpsConnectorWppAssertCell(table, row, column); return { host: "wpp", tableIndex, row, column, format: wpsConnectorWppCellFormat(table.Cell(row, column), row, column) }; }
 const WPS_CONNECTOR_WPP_CELL_FORMAT_PASSTHROUGH = new Set(["font", "paragraph", "shading", "borders", "padding", "verticalAlignment", "width", "height", "wrapText", "numberFormat", "numberFormatLocal"]);
 const WPS_CONNECTOR_WPP_CELL_FORMAT_BORDER_KEYS = new Set(["border", "borderColor", "borderStyle", "borderWidth"]);
@@ -7118,6 +7796,9 @@ async function wpsConnectorExecute(command) {
   if (command.toolName === "et.write_range") return wpsConnectorEtWriteRange(command.input || {});
   if (command.toolName === "et.format_range") return wpsConnectorEtFormatRange(command.input || {});
   if (command.toolName === "et.format_range_batch") return wpsConnectorEtFormatRangeBatch(command.input || {});
+  if (command.toolName === "et.merge_cells") return wpsConnectorEtMergeCells(command.input || {});
+  if (command.toolName === "et.unmerge_cells") return wpsConnectorEtUnmergeCells(command.input || {});
+  if (command.toolName === "et.read_merged_cells") return wpsConnectorEtReadMergedCells(command.input || {});
   if (command.toolName === "et.clear_range") return wpsConnectorEtClearRange(command.input || {});
   if (command.toolName === "et.insert_range") return wpsConnectorEtInsertRange(command.input || {});
   if (command.toolName === "et.delete_range") return wpsConnectorEtDeleteRange(command.input || {});
@@ -7197,6 +7878,7 @@ async function wpsConnectorExecute(command) {
   if (command.toolName === "wpp.set_column_widths") return wpsConnectorWppSetColumnWidths(command.input || {});
   if (command.toolName === "wpp.read_merged_cells") return wpsConnectorWppReadMergedCells(command.input || {});
   if (command.toolName === "wpp.apply_merged_cells") return wpsConnectorWppApplyMergedCells(command.input || {});
+  if (command.toolName === "wpp.unmerge_table_cells") return wpsConnectorWppUnmergeTableCells(command.input || {});
   if (command.toolName === "wpp.insert_image") return wpsConnectorWppInsertImage(command.input || {});
   if (command.toolName === "wpp.read_images") return wpsConnectorWppReadImages(command.input || {});
   if (command.toolName === "wpp.format_image") return wpsConnectorWppFormatImage(command.input || {});

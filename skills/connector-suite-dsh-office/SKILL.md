@@ -43,7 +43,8 @@ description: |
 **写**
 - `connector_suite_excel_write_range` — 写值 / 公式 / 数字格式
 - `connector_suite_excel_write_blocks` — **一次调用写多块**，每块可带格式、公式、批注、数据验证。改多处用它；单次同步批量写入时默认带 `verifyAfterBatch` 回读验证（`verifyRanges` 可指定检查范围，`verifyAfterBatch: false` 关闭）
-- `connector_suite_excel_format_range` — 字体、底色、边框、对齐、列宽、行高、数字格式、合并、冻结窗格、自动筛选
+- `connector_suite_excel_format_range` — 字体、底色、边框、对齐、列宽、行高、数字格式、合并、冻结窗格、自动筛选（`merge` / `unmerge` 仍兼容，但不会做合并前校验；需要校验和回读请用独立合并工具）
+- `connector_suite_excel_merge_cells` / `connector_suite_excel_unmerge_cells` / `connector_suite_excel_read_merged_cells` — 合并 / 取消合并 / 读合并区（A1 地址；返回行列边界为 1-based，`indexBase: 1`；需 ExcelApi 1.13）。合并前检查部分重叠（`MERGE_OVERLAP`）；合并多个非空单元格默认拒绝（`MERGE_WOULD_DISCARD_VALUES`），`allowDataLoss: true` 才丢弃并返回 `discardedCells`；`center: true` 合并后设水平居中并回读；去合并支持 `address`（可逗号分隔）、`mergedCells` 或 `all: true`，部分切穿报 `UNMERGE_PARTIAL_REGION`；使用 `getMergedAreasOrNullObject` 回读，旧宿主返回 `HOST_UNSUPPORTED`
 - `connector_suite_excel_autofit_columns` / `connector_suite_excel_apply_report_table_preset` — 列宽与报表版式预设
 - `connector_suite_excel_add_worksheet` / `connector_suite_excel_rename_worksheet` / `connector_suite_excel_delete_worksheet`
 - `connector_suite_excel_insert_range` / `connector_suite_excel_delete_range` / `connector_suite_excel_clear_range`
@@ -78,6 +79,7 @@ description: |
 - `connector_suite_word_set_paragraph` — 段落对齐、缩进、行距、段前段后
 - `connector_suite_word_apply_document_preset` / `connector_suite_word_format_news_article` — 整篇版式预设 / 中文新闻稿版式
 - `connector_suite_word_format_table` / `connector_suite_word_format_tables` / `connector_suite_word_apply_table_settings` — 表格格式
+- `connector_suite_word_merge_table_cells` / `connector_suite_word_unmerge_table_cells` / `connector_suite_word_read_merged_cells` — 合并 / 取消合并 / 读表格合并区（沿用 Word 的 0-based `tableIndex`/`rowIndex`/`columnIndex`，返回 `indexBase: 0`）。合并前检查越界与部分重叠（`MERGE_OVERLAP`），按 0-based 坐标读取 `beforeTexts`，合并后以 OOXML 回读并给出 `mergedText`、`missingTexts`、`contentPreserved`（原有非空文本缺失时 `verified: false`）；去合并支持当前 `tableIndex` 的 `startRow/startColumn/endRow/endColumn`、`mergedCells` 或 `all: true`，切穿已有合并区报错，返回 `verified` / `unmerged` / `results` / `remainingMergedCells`；读结果带 `complete` / `partial` / `partialCount` / `partialMergedCells` / `truncated`。表格定位可用 `tableIndex`（0-based）或 `target: "First"`/`"Selection"`
 - `connector_suite_word_copy_table_style` / `connector_suite_word_capture_table_format` / `connector_suite_word_save_table_format_template` / `connector_suite_word_apply_table_format_template`
 
 **批注**：`connector_suite_word_add_comment` / `connector_suite_word_add_comment_to_range` / `connector_suite_word_read_comments`
@@ -91,6 +93,6 @@ description: |
 ## 已知的坑
 
 - **Word 文档工具按段落索引定位**：先用 `connector_suite_word_read_document_structure` 拿到索引，再按索引改，别靠猜。
-- **Excel 没有保存工具**：Excel 侧的 31 个工具里没有任何一个是保存，改动在用户窗口里实时生效。不要去编一个保存工具的名字。
+- **Excel 没有保存工具**：Excel 侧的 34 个工具里没有任何一个是保存，改动在用户窗口里实时生效。不要去编一个保存工具的名字。
 - **列宽单位**：`connector_suite_excel_format_range` 的 `columnWidthUnit` 选 `auto` 让它按宿主判断，`officeJs` 和 `excelUi` 数值不一样。
 - **写入前先确认区域是不是空的**：`connector_suite_excel_read_used_range` 看一下，别把用户原有数据盖掉。

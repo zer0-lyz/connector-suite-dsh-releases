@@ -587,6 +587,42 @@ export const tools = [
     },
   },
   {
+    name: "excel.merge_cells",
+    description: "Merge an Excel range and verify by native readback (getMergedAreasOrNullObject, ExcelApi 1.13). Fails with MERGE_OVERLAP on partial overlap with an existing merged region; refuses to merge multiple non-empty cells with MERGE_WOULD_DISCARD_VALUES unless allowDataLoss=true. Returns A1 address, bounds (indexBase 1), verified and mergedCells. Default does not change alignment; center=true sets horizontalAlignment=Center after merging and verifies it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }, documentKey: { type: "string" }, bindingId: { type: "string" },
+        sheetName: { type: "string" }, address: { type: "string" }, center: { type: "boolean" }, allowDataLoss: { type: "boolean" },
+      },
+      required: ["address"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "excel.unmerge_cells",
+    description: "Unmerge Excel cells from an A1 address (range or comma-separated areas), a mergedCells array of addresses, or all=true for the used range. Returns per-item results; verifies each area with getMergedAreasOrNullObject and reports UNMERGE_PARTIAL_REGION when a range cuts through a merged region.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }, documentKey: { type: "string" }, bindingId: { type: "string" },
+        sheetName: { type: "string" }, address: { type: "string" },
+        mergedCells: { type: "array", items: { anyOf: [{ type: "string" }, { type: "object", properties: { address: { type: "string" } }, required: ["address"], additionalProperties: false }] } },
+        all: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "excel.read_merged_cells",
+    description: "Read merged areas in an Excel range (or the used range when address is omitted) using getMergedAreasOrNullObject. Returns mergedCells with A1 address and row/column bounds (indexBase 1), count, complete/truncated flags, partial/partialCount/partialMergedCells for merged areas extending outside the requested range, and warnings.",
+    inputSchema: {
+      type: "object",
+      properties: { sessionId: { type: "string" }, documentKey: { type: "string" }, bindingId: { type: "string" }, sheetName: { type: "string" }, address: { type: "string" } },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "excel.get_column_widths",
     description: "Read Excel column widths for a range without loading full cell formats.",
     inputSchema: {
@@ -1603,6 +1639,47 @@ export const tools = [
         fontColor: { type: "string" },
         bold: { type: "boolean" },
         selectTable: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "word.merge_table_cells",
+    description: "Merge a Word table cell range (tableIndex/startRow/startColumn/endRow/endColumn are 0-based, matching Word table APIs). Fails with MERGE_OVERLAP on partial overlap; verifies the resulting region and that non-empty cell texts were preserved via WordOpenXML readback (verified/complete/readMethod).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }, documentKey: { type: "string" }, bindingId: { type: "string" },
+        target: { type: "string", enum: ["First", "Selection", "tableIndex"] }, tableIndex: { type: "number" },
+        startRow: { type: "number" }, startColumn: { type: "number" }, endRow: { type: "number" }, endColumn: { type: "number" },
+      },
+      required: ["startRow", "startColumn", "endRow", "endColumn"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "word.unmerge_table_cells",
+    description: "Unmerge Word table cells. Specify mergedCells (array of {startRow,startColumn,endRow,endColumn}, 0-based), a start/end rectangle, or all=true. Splits matched regions with TableCell.split and verifies each item via WordOpenXML; returns per-item results.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }, documentKey: { type: "string" }, bindingId: { type: "string" },
+        target: { type: "string", enum: ["First", "Selection", "tableIndex"] }, tableIndex: { type: "number" },
+        startRow: { type: "number" }, startColumn: { type: "number" }, endRow: { type: "number" }, endColumn: { type: "number" },
+        mergedCells: { type: "array", items: { type: "object", additionalProperties: true } },
+        all: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "word.read_merged_cells",
+    description: "Read merged regions in a Word table (tableIndex/rows/columns are 0-based). Parses gridSpan/vMerge from WordOpenXML and returns mergedCells, count, complete/verified/readMethod plus partial=false metadata; unverified with warnings if OOXML is unavailable.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }, documentKey: { type: "string" }, bindingId: { type: "string" },
+        target: { type: "string", enum: ["First", "Selection", "tableIndex"] }, tableIndex: { type: "number" },
       },
       additionalProperties: false,
     },

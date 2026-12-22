@@ -52,6 +52,7 @@ description: |
 - `connector_suite_et_write_range` — 写值 / 公式 / 数字格式（`formulaRanges` 单独给公式）
 - `connector_suite_et_write_blocks` — **一次调用写多块**，每块可带自己的格式。改多处用它，别循环调 write_range；单次同步批量写入时默认带 `verifyAfterBatch` 回读验证（`verifyRanges` 可指定范围，`verifyAfterBatch: false` 关闭）
 - `connector_suite_et_format_range` — 字体、底色、边框、对齐、列宽、行高、数字格式
+- `connector_suite_et_merge_cells` / `connector_suite_et_unmerge_cells` / `connector_suite_et_read_merged_cells` — 合并 / 取消合并 / 读合并区。`address` 为 1-based 矩阵地址；合并前检查部分重叠（`MERGE_OVERLAP`），保留左上角值并列 `droppedCells`；`center: true` 合并后设水平居中并回读；去合并切穿已有合并区返回 `UNMERGE_PARTIAL_REGION`；合并后以 `MergeArea` 回读，读结果带 `complete` 以及 `partial` / `partialCount` / `partialMergedCells` 标记
 - `connector_suite_et_format_range_batch` — **一次调用批量格式**（`items: [{address, bold, fillColor, numberFormat, ...}]`，每项字段与 `et_format_range` 相同、均为扁平字段）；整批先预检（未知字段 / 非法地址 / 工作表不存在则 0 项应用）。排版一整张表（标题 / 表头 / 数据区 / 列宽）用它，别连发多条 `et_format_range`。
 - `connector_suite_et_insert_range` / `connector_suite_et_delete_range` — 插删单元格并位移
 - `connector_suite_et_add_worksheet` / `connector_suite_et_rename_worksheet` / `connector_suite_et_delete_worksheet`
@@ -79,7 +80,10 @@ description: |
 - `connector_suite_wpp_insert_table` / `connector_suite_wpp_insert_table_with_layout` / `connector_suite_wpp_insert_table_after_paragraph` — 插表格
 - `connector_suite_wpp_write_table_cell` / `connector_suite_wpp_replace_table_values` — 写表格内容
 - `connector_suite_wpp_insert_table_rows` / `connector_suite_wpp_insert_table_columns` / `connector_suite_wpp_delete_table_rows` / `connector_suite_wpp_delete_table_columns`
-- `connector_suite_wpp_merge_table_cells` / `connector_suite_wpp_apply_merged_cells`
+- `connector_suite_wpp_merge_table_cells` — 合并单个连续矩形区域（`tableIndex`、`startRow`、`startColumn`、`endRow`、`endColumn` 均为 1-based，返回 `indexBase: 1`）。合并前检查越界与部分重叠（`MERGE_OVERLAP`），按 1-based 坐标读取 `beforeTexts`，合并后以 OOXML 回读并给出 `mergedText`、`missingTexts`、`contentPreserved`（原有非空文本缺失时 `verified: false`）
+- `connector_suite_wpp_apply_merged_cells` — 批量应用 `mergedCells: [{tableIndex,startRow,startColumn,endRow,endColumn}]`（旧接口，保留）
+- `connector_suite_wpp_unmerge_table_cells` — 取消单区域合并（`tableIndex` + 四个坐标）或 `all: true` 取消整表全部合并；切穿已有合并区报错且不改动，返回 `verified` / `unmerged` / `results` / `remainingMergedCells`
+- `connector_suite_wpp_read_merged_cells` — 读取指定表的合并区域，返回 `mergedCells`（每项含 `startRow`/`startColumn`/`endRow`/`endColumn`/`rowSpan`/`columnSpan`，1-based）、`complete`、`partial` / `partialCount` / `partialMergedCells` 与 `truncated`
 - `connector_suite_wpp_insert_news_article` — 插入一篇排好版的文章（标题 + 副标题 + 正文 + 来源注）
 - `connector_suite_wpp_insert_image` / `connector_suite_wpp_insert_page_break`
 
