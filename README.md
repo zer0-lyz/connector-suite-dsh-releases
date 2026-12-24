@@ -2,7 +2,7 @@
 
 > **发行仓库说明**：本仓库只包含发行包中的可读源码和资源，不含私有开发历史（开发仓库保持私有）。当前源码对应 **v0.3.9**，自 v0.3.3 起适用个人非商业许可（见下方「许可 / License」与 [LICENSE](./LICENSE)）。
 >
-> 下载安装包：[v0.3.9](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.3.9) · [v0.3.8](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.3.8) · [v0.3.3](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.3.3) · [v0.2.4 历史测试包（MIT）](https://github.com/zer0-lyz/connector-suite-dsh-releases/releases/tag/v0.2.4)。v0.2.5 及更早版本依 MIT 发布，既有权利不受后续版本许可变更影响（历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)）。首次配置可能需要手动信任证书和加载项，请先在测试副本中使用。
+> 下载安装包：[v0.3.9](https://github.com/zer0-lyz/connector-suite-dsh/releases/tag/v0.3.9) · [v0.3.8](https://github.com/zer0-lyz/connector-suite-dsh/releases/tag/v0.3.8) · [v0.3.3](https://github.com/zer0-lyz/connector-suite-dsh/releases/tag/v0.3.3) · [v0.2.4 历史测试包（MIT）](https://github.com/zer0-lyz/connector-suite-dsh/releases/tag/v0.2.4)。v0.2.5 及更早版本依 MIT 发布，既有权利不受后续版本许可变更影响（历史 MIT 文本见 [LICENSE-MIT-LEGACY](./LICENSE-MIT-LEGACY)）。首次配置可能需要手动信任证书和加载项，请先在测试副本中使用。
 
 
 ## 许可 / License
